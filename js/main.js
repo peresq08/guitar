@@ -9,6 +9,7 @@ import * as practicar from "./views/practicar.js";
 import * as afinador from "./views/afinador.js";
 import * as acordes from "./views/acordes.js";
 import * as progreso from "./views/progreso.js";
+import { openQuickJump } from "./ui/quickjump.js";
 
 const VIEWS = { hoy, practicar, afinador, acordes, progreso };
 let current = "hoy";
@@ -60,14 +61,17 @@ $("#navToggle").onclick = () => setNavMini(!root.classList.contains("nav-mini"))
 $("#tgSide").onclick = () => setSideHidden(!root.classList.contains("side-hidden"));
 $("#tgFocus").onclick = () => setFocus(true);
 $("#focusExit").onclick = () => setFocus(false);
+$("#quickBtn").onclick = () => openQuickJump();
 document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && root.classList.contains("focus")) setFocus(false); });
 setNavMini(pref("riff-nav-mini") === "1"); setSideHidden(pref("riff-side-hidden") === "1");
 
 // Atajos de teclado (útiles en laptop): Espacio inicia o pausa lo principal de la vista; 1–5 cambian de sección.
 document.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openQuickJump(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target, tag = t && t.tagName;
   if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || t?.isContentEditable) return;
+  if (e.key === "/") { e.preventDefault(); openQuickJump(); return; }
   const order = ["hoy", "practicar", "afinador", "acordes", "progreso"];
   if (/^[1-5]$/.test(e.key)) { go(order[+e.key - 1]); e.preventDefault(); return; }
   if ((e.key === "r" || e.key === "R") && current === "practicar") { isRecording() ? stopRecording() : startRecording(recLabel()); e.preventDefault(); return; }

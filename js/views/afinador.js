@@ -1,8 +1,8 @@
-import { data, save, $ } from "../store.js";
+import { data, save, dayKey, $ } from "../store.js";
 import { NOTES, NOTES_ES, STD, STRING_NAMES } from "../chords.js";
 import * as A from "../audio.js";
 
-let root, loop = null, lock = -1, hist = [], okSince = 0;
+let root, loop = null, lock = -1, hist = [], okSince = 0, tuned = new Set(), doneChime = false;
 
 // Afinaciones (MIDI de la 6ª a la 1ª cuerda)
 export const TUNINGS = [
@@ -48,6 +48,7 @@ export function mount(el) {
     <div class="num muted" id="tInfo">Activa el micrófono y toca una cuerda</div>
     <div class="strings" id="tStrings"></div>
     <p class="note" id="tHint">Detecta la cuerda sola. Toca una cuerda de arriba para fijarla y escuchar su tono de referencia.</p>
+    <div class="tuner-ready" id="tReady" hidden><span>¡Guitarra afinada! Todas las cuerdas listas.</span><button class="btn small primary" id="tGoHoy">Ir a practicar</button></div>
     <button class="btn primary block" id="tStart" data-primary>Activar afinador</button>
   </div>
   </div>
@@ -65,8 +66,9 @@ export function mount(el) {
   </div>
   </div>`;
   $("#tStart", el).onclick = start;
+  $("#tGoHoy", el).onclick = () => window.dispatchEvent(new CustomEvent("riff:go", { detail: { view: "hoy" } }));
   const sel = $("#tTuning", el);
-  sel.onchange = () => { data.ajustes.afinacion = sel.value; save(); lock = -1; paintTuning(); };
+  sel.onchange = () => { data.ajustes.afinacion = sel.value; save(); lock = -1; tuned.clear(); doneChime = false; $("#tReady", el).hidden = true; paintTuning(); };
   paintTuning();
   $("#tA4", el).onchange = e => { const v = Math.min(450, Math.max(430, +e.target.value || 440)); data.ajustes.a4 = v; save(); };
 }
@@ -89,7 +91,7 @@ export function onShow(opts = {}) {
       const hit = TUNINGS.find(t => t.notes.every((m, k) => m === opts.afinacion[k]));
       if (hit) data.ajustes.afinacion = hit.id; else { data.ajustes.afinacionTab = opts.afinacion; data.ajustes.afinacion = "tab"; }
     } else data.ajustes.afinacion = opts.afinacion;
-    save(); lock = -1; paintTuning();
+    save(); lock = -1; tuned.clear(); doneChime = false; $("#tReady", root).hidden = true; paintTuning();
   }
 }
 async function start() {
@@ -102,7 +104,12 @@ async function start() {
   loop = setInterval(tick, 70); A.keepAwake(true);
 }
 function paintStrings(cur, ok) {
-  root.querySelectorAll("[data-s]").forEach((b, i) => { b.classList.toggle("on", i === lock || (lock < 0 && i === cur)); b.classList.toggle("ok", ok && i === cur); });
+  root.querySelectorAll("[data-s]").forEach((b, i) => {
+    const isTuned = tuned.has(i);
+    b.classList.toggle("on", i === lock || (lock < 0 && i === cur));
+    b.classList.toggle("ok", ok && i === cur);
+    b.classList.toggle("tuned", isTuned);
+  });
 }
 function tick() {
   if (root.hidden) return;
@@ -129,7 +136,18 @@ function tick() {
   $("#tInfo", root).textContent = `${f.toFixed(1)} Hz · ${cents > 0 ? "+" : ""}${Math.round(cents)} cents · ${inTune ? "afinada" : cents < 0 ? "sube (aprieta)" : "baja (afloja)"}`;
   $("#tOk", root).setAttribute("opacity", inTune ? "1" : ".35");
   if (inTune) { if (!okSince) okSince = performance.now(); } else okSince = 0;
-  paintStrings(s, inTune && performance.now() - okSince > 400);
+  const steady = inTune && performance.now() - okSince > 400;
+  if (steady && s >= 0 && !tuned.has(s)) {
+    tuned.add(s);
+    if (tuned.size === 6 && !doneChime) {
+      doneChime = true;
+      data.ajustes.ultimoAfinado = dayKey(new Date());
+      save();
+      A.chime();
+      $("#tReady", root).hidden = false;
+    }
+  }
+  paintStrings(s, steady);
   $("#tHint", root).textContent = s >= 0 ? `Cuerda ${6 - s} · ${nameOf(T[s], s)} (${NOTES_ES[T[s] % 12]})` : "Nota fuera de las cuerdas al aire";
 }
 export function onHide() { /* el bucle se pausa solo cuando la vista está oculta */ }

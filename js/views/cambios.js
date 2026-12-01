@@ -1,11 +1,12 @@
 // Reto de cambios entre dos acordes: cuenta tú, con clic (entrenador de tempo) o escuchando por micrófono.
 // Con micrófono, el carril muestra lo que viene y lo que tocaste, y cada cambio se califica al momento.
 import { data, save, bestFor, toast, esc, practiceStart, practiceEnd, $ } from "../store.js";
-import { CHORDS, diagram } from "../chords.js";
+import { CHORDS, diagram, analyzeTransition } from "../chords.js";
 import * as A from "../audio.js";
 import { chordTemplate, LAB_MIN, LAB_DIFF } from "../detect.js";
 import { Highway, Feedback, ChordJudge, swapText } from "../ui/highway.js";
 import { openChordCalibration, openMicSettings } from "../ui/calib.js";
+import { openChordScan } from "../ui/chordscan.js";
 import { BigChords } from "../ui/bigchord.js";
 
 const C = { mode: "mic", run: false, tick: null, t0: 0, next: 0, k: 0, auto: 0, bpm: 60, per: 4, lastWarn: 0, micRes: null, listen: false };
@@ -65,6 +66,7 @@ export function mountCambios(el) {
   </div>
   </div>
   <div class="col">
+  <div class="panel" id="cAnchorPanel"></div>
   <div class="panel" id="gTrainerPanel" hidden><div class="stack" id="gTrainer" style="gap:10px"></div></div>
   <div class="panel" id="micCfg">
     <div class="row between"><div class="label">Micrófono</div><button class="btn small" id="micBtn">Activar micrófono</button></div>
@@ -179,13 +181,31 @@ function renderTrainer() {
     ${t.nuevo ? "" : `<button class="btn small" id="gReset" style="align-self:flex-start">Volver a empezar desde mi récord</button>`}`;
   $("#gReset", cel)?.addEventListener("click", () => { delete data.entrenador[k]; save(); renderTrainer(); toast("Tempo reiniciado desde tu récord"); });
 }
+function renderAnchor() {
+  if (!cel) return;
+  const a = A_(), b = B_(), tr = analyzeTransition(a, b);
+  C.trans = tr;
+  const clean = data.acordesLimpios || {};
+  const box = $("#cAnchorPanel", cel);
+  box.innerHTML = `
+    <div class="row between"><div class="label">Cómo cambiar más rápido</div>${tr.anchorsA.size ? `<span class="chip good">Dedo ancla en verde</span>` : ""}</div>
+    <p class="anchor-tip">${esc(tr.tip)}</p>
+    <div class="row" style="gap:8px">
+      <button class="btn small" data-scan="${esc(a)}">${clean[a] ? "✓" : "Revisar"} ${esc(a)}</button>
+      <button class="btn small" data-scan="${esc(b)}">${clean[b] ? "✓" : "Revisar"} ${esc(b)}</button>
+    </div>`;
+  box.querySelectorAll("[data-scan]").forEach(btn => btn.onclick = () => {
+    if (!C.run) openChordScan(btn.dataset.scan, { onDone: () => renderAnchor() });
+  });
+}
 function setPair(a, b) {
   $("#cA", cel).value = a; $("#cB", cel).value = b;
   try { localStorage.setItem("riff-par", JSON.stringify([a, b])); } catch (e) {}
   $("#mA", cel).textContent = a; $("#mB", cel).textContent = b;
   const nCal = [a, b].filter(c => data.calibracion[c]).length;
   $("#calState", cel).textContent = nCal === 2 ? `${a} y ${b} calibrados` : nCal === 1 ? `${data.calibracion[a] ? a : b} calibrado; falta ${data.calibracion[a] ? b : a}` : "Sin calibrar";
-  renderCambiosStats(); renderTrainer();
+  renderAnchor(); renderCambiosStats(); renderTrainer();
+  if (!C.run && C.mode !== "libre") $("#stDiag", cel).innerHTML = diag(A_());
 }
 function setMode(m) {
   C.mode = m; try { localStorage.setItem("riff-modo", m); } catch (e) {}
@@ -202,7 +222,11 @@ function setMode(m) {
 }
 const mins = () => +($("#cDur", cel)?.value || 1);
 const fmt = s => s >= 60 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : String(Math.ceil(s));
-function diag(name) { return CHORDS[name] ? diagram(name) : ""; }
+function diag(name) {
+  if (!CHORDS[name]) return "";
+  const anchors = name === A_() ? C.trans?.anchorsA : name === B_() ? C.trans?.anchorsB : null;
+  return diagram(name, { anchors });
+}
 let big;
 function showNow(name, sub) {
   const n = $("#stNum", cel), changed = n.textContent !== name || n.classList.contains("big");

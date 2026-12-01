@@ -71,8 +71,9 @@ export const CHORDS = {
 };
 export const GROUPS = ["Mayores", "Menores", "Séptimas y sus", "Inversiones", "Power chords", "Cejilla"];
 
-export function diagram(name, { large = false, button = false } = {}) {
+export function diagram(name, { large = false, button = false, anchors = null } = {}) {
   const c = CHORDS[name]; if (!c) return "";
+  const anchorSet = anchors ? new Set(anchors) : null;
   const f = [...c.f].map(ch => ch === "x" ? -1 : +ch), fin = [...(c.d || "------")];
   const pressed = f.filter(v => v > 0), max = Math.max(0, ...pressed), min = pressed.length ? Math.min(...pressed) : 1;
   const base = max > 4 ? min : 1;
@@ -86,7 +87,8 @@ export function diagram(name, { large = false, button = false } = {}) {
   const bars = f.map((v, i) => (fin[i] === "1" && v === min && v > 0) ? i : -1).filter(i => i >= 0);
   if (bars.length >= 2) {
     const r = min - base + 1, a = bars[0], b = bars[bars.length - 1];
-    g += `<rect x="${x0 + a * dx - 4.5}" y="${y0 + (r - .5) * dy - 4.5}" width="${(b - a) * dx + 9}" height="9" rx="4.5" fill="var(--accent)"/>`;
+    const barFill = anchorSet && bars.every(i => anchorSet.has(i)) ? "var(--good)" : "var(--accent)";
+    g += `<rect x="${x0 + a * dx - 4.5}" y="${y0 + (r - .5) * dy - 4.5}" width="${(b - a) * dx + 9}" height="9" rx="4.5" fill="${barFill}"/>`;
   }
   f.forEach((v, i) => {
     const x = x0 + i * dx;
@@ -94,7 +96,8 @@ export function diagram(name, { large = false, button = false } = {}) {
     else if (v === 0) g += `<circle cx="${x}" cy="${y0 - 9}" r="3" fill="none" stroke="var(--muted)" stroke-width="1.2"/>`;
     else {
       const r = v - base + 1, cy = y0 + (r - .5) * dy;
-      if (!(bars.length >= 2 && bars.includes(i))) g += `<circle cx="${x}" cy="${cy}" r="4.6" fill="var(--accent)"/>`;
+      const fill = anchorSet?.has(i) ? "var(--good)" : "var(--accent)";
+      if (!(bars.length >= 2 && bars.includes(i))) g += `<circle cx="${x}" cy="${cy}" r="4.6" fill="${fill}"/>`;
       if (fin[i] && fin[i] !== "-" && !(bars.length >= 2 && bars.includes(i) && i !== bars[0]))
         g += `<text x="${x}" y="${cy + 2.6}" font-size="7" font-weight="700" text-anchor="middle" fill="var(--accent-ink)" font-family="Barlow,sans-serif">${fin[i]}</text>`;
     }
@@ -102,6 +105,45 @@ export function diagram(name, { large = false, button = false } = {}) {
   g += `</svg>`;
   const tag = button ? "button" : "div";
   return `<${tag} class="chord${large ? " lg" : ""}" ${button ? `type="button" data-chord="${name}"` : ""}><b>${name}</b>${g}</${tag}>`;
+}
+
+// Analiza la transición entre dos acordes para detectar dedos ancla y dedos guía deslizantes
+export function analyzeTransition(nameA, nameB) {
+  const a = CHORDS[nameA], b = CHORDS[nameB];
+  const anchorsA = new Set(), anchorsB = new Set(), anchors = [], guides = [];
+  if (!a || !b) return { anchorsA, anchorsB, guides, tip: "" };
+  const fa = [...a.f], da = [...(a.d || "------")], fb = [...b.f], db = [...(b.d || "------")];
+  for (let i = 0; i < 6; i++) {
+    const va = fa[i] === "x" ? -1 : +fa[i], vb = fb[i] === "x" ? -1 : +fb[i];
+    if (va > 0 && vb > 0 && da[i] !== "-" && da[i] === db[i]) {
+      if (va === vb) {
+        anchorsA.add(i); anchorsB.add(i);
+        anchors.push({ s: i, fret: va, finger: da[i] });
+      } else {
+        guides.push({ s: i, from: va, to: vb, finger: da[i] });
+      }
+    }
+  }
+  const sLabel = i => `${6 - i}ª cuerda`;
+  let tip = "";
+  if (anchors.length === 1) {
+    const x = anchors[0];
+    tip = `Dedo ancla: deja fijo el dedo ${x.finger} (${sLabel(x.s)}, traste ${x.fret}) al cambiar entre ${nameA} y ${nameB}.`;
+  } else if (anchors.length > 1) {
+    const list = anchors.map(x => `${x.finger} (${sLabel(x.s)})`).join(" y ");
+    tip = `Dedos ancla: no despegues los dedos ${list}; pivota el resto alrededor de ellos.`;
+  } else if (guides.length) {
+    const x = guides[0];
+    tip = `Dedo guía: desliza el dedo ${x.finger} sobre la ${sLabel(x.s)} (traste ${x.from} ↔ ${x.to}) sin despegarlo del todo.`;
+  } else if ((a.d || "").slice(0, 5) === (b.d || "").slice(1) || (b.d || "").slice(0, 5) === (a.d || "").slice(1)) {
+    tip = `Misma forma desplazada una cuerda entre ${nameA} y ${nameB}: mueve los dedos juntos en bloque.`;
+  } else {
+    const bi = fb.findIndex((x, k) => +x > 0 && db[k] !== "-");
+    tip = bi >= 0
+      ? `Sin dedo común: aterriza primero el dedo ${db[bi]} en la ${sLabel(bi)} (traste ${fb[bi]}) de ${nameB} y arma el resto detrás.`
+      : `Sin dedo común: prepara la forma de ${nameB} en el aire antes de caer al tiempo.`;
+  }
+  return { anchorsA, anchorsB, guides, tip };
 }
 
 /* ---- Teoría ---- */

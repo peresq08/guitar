@@ -6,6 +6,7 @@ import { mountSecuencias, showSecuencia } from "./secuencias.js";
 import { mountRasgueo, showRasgueo } from "./rasgueo.js";
 import { mountTabs, showTab, stopTabs } from "./tabs.js";
 import { mountMastil, stopMastil } from "./mastil.js";
+import { mountOido, stopOido } from "./oido.js";
 
 let root, tab = "cambios";
 const sub = {};
@@ -19,6 +20,7 @@ export function mount(el) {
     <button role="tab" data-sub="rasgueo">Rasgueo</button>
     <button role="tab" data-sub="tabs">Tabs</button>
     <button role="tab" data-sub="mastil">Mástil</button>
+    <button role="tab" data-sub="oido">Oído</button>
     <button role="tab" data-sub="metro">Metrónomo</button>
     <button role="tab" data-sub="jam">Jam</button>
   </div>
@@ -27,18 +29,20 @@ export function mount(el) {
   <div id="p-rasgueo" class="stack" style="gap:16px" hidden></div>
   <div id="p-tabs" class="stack" style="gap:16px" hidden></div>
   <div id="p-mastil" class="stack" style="gap:16px" hidden></div>
+  <div id="p-oido" class="stack" style="gap:16px" hidden></div>
   <div id="p-metro" class="stack" style="gap:16px" hidden></div>
   <div id="p-jam" class="stack" style="gap:16px" hidden></div>`;
   el.querySelectorAll("[data-sub]").forEach(b => b.onclick = () => setSub(b.dataset.sub));
-  mountCambios($("#p-cambios", el)); mountSecuencias($("#p-secuencia", el)); mountRasgueo($("#p-rasgueo", el)); mountTabs($("#p-tabs", el)); mountMastil($("#p-mastil", el)); mountMetro($("#p-metro", el)); mountJam($("#p-jam", el));
+  mountCambios($("#p-cambios", el)); mountSecuencias($("#p-secuencia", el)); mountRasgueo($("#p-rasgueo", el)); mountTabs($("#p-tabs", el)); mountMastil($("#p-mastil", el)); mountOido($("#p-oido", el)); mountMetro($("#p-metro", el)); mountJam($("#p-jam", el));
   setSub("cambios");
 }
 function setSub(t) {
   if (tab === "tabs" && t !== "tabs") stopTabs();
   if (tab === "mastil" && t !== "mastil") stopMastil();
+  if (tab === "oido" && t !== "oido") stopOido();
   tab = t;
   root.querySelectorAll("[data-sub]").forEach(b => b.setAttribute("aria-selected", b.dataset.sub === t));
-  ["cambios", "secuencia", "rasgueo", "tabs", "mastil", "metro", "jam"].forEach(k => $("#p-" + k, root).hidden = k !== t);
+  ["cambios", "secuencia", "rasgueo", "tabs", "mastil", "oido", "metro", "jam"].forEach(k => $("#p-" + k, root).hidden = k !== t);
 }
 export function onShow(opts = {}) {
   if (opts.tab) setSub(opts.tab);
@@ -49,7 +53,7 @@ export function onShow(opts = {}) {
 }
 export function refresh() { refreshCambios(); }
 // Qué estás practicando, para nombrar las grabaciones
-const SUBNAME = { cambios: "Cambios", secuencia: "Secuencias", rasgueo: "Rasgueo", tabs: "Tabs", mastil: "Mástil", metro: "Metrónomo", jam: "Jam" };
+const SUBNAME = { cambios: "Cambios", secuencia: "Secuencias", rasgueo: "Rasgueo", tabs: "Tabs", mastil: "Mástil", oido: "Oído", metro: "Metrónomo", jam: "Jam" };
 export function recLabel() {
   const p = root && $("#p-" + tab, root); if (!p) return "Práctica";
   const sels = [...p.querySelectorAll(".deck-top select, .screen select")].filter(s => s.offsetParent !== null && s.selectedOptions[0]).slice(0, 2).map(s => s.selectedOptions[0].textContent.trim());
@@ -317,4 +321,4 @@ function stopJam() {
   const min = (performance.now() - J.startedAt) / 60000;
   if (min >= 1) { data.jams = data.jams || []; data.jams.push({ t: new Date().toISOString(), min: Math.round(min * 10) / 10, estilo: J.st.id, ...(J.listen && n >= 20 ? { pct: Math.round((st.tone + st.scale) / n * 100) } : {}) }); save(); toast(`Jam de ${Math.round(min)} min registrado`); }
 }
-export function onHide() { stopTabs(); stopMastil(); /* el resto del audio sigue sonando si cambias de pestaña a propósito */ }
+export function onHide() { stopTabs(); stopMastil(); stopOido(); /* el resto del audio sigue sonando si cambias de pestaña a propósito */ }

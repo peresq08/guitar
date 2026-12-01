@@ -2,7 +2,7 @@ import { data, save, streak, bestStreak, dayKey, minutesOn, exportJSON, importJS
 import { PATTERNS } from "./rasgueo.js";
 import { listRecordings, getRecording, deleteRecording, renameRecording, fmtDur, extOf } from "../recorder.js";
 const PATS = Object.fromEntries(PATTERNS.map(p => [p.id, p.nombre]));
-import { LEVELS, goalDone, toggleGoal, currentLevel, levelProgress, CATS, DIFF, difficulty, EXTRA_GOALS, EXTRA_AREAS, extraProgress } from "../plan.js";
+import { LEVELS, goalDone, toggleGoal, currentLevel, levelProgress, CATS, DIFF, difficulty, EXTRA_GOALS, EXTRA_AREAS, extraProgress, dueReviews, isDueReview, markReviewed } from "../plan.js";
 import { tabForSong } from "../tabs/biblioteca.js";
 
 let root;
@@ -30,6 +30,8 @@ function render() {
   <div class="panel">
     <div class="row between"><div class="label">Minutos por día · últimas 2 semanas</div><span class="chip">${weekTotal()} min esta semana</span></div>
     <div class="chart">${dailyChart()}</div>
+    <div class="label" style="margin-top:4px">Constancia · últimas 8 semanas</div>
+    ${heatmapHTML()}
   </div>
 
   <div class="panel" id="camino">
@@ -70,14 +72,16 @@ function render() {
   <div class="col">
 
   <div class="panel" id="repertorio">
-    <div class="label">Mi repertorio</div><div class="seg wrap" role="radiogroup" aria-label="Filtrar canciones" id="sFilt">
-      ${["todas", "practicando", "pendiente", "dominada"].map(f => `<button role="radio" data-f="${f}" aria-checked="${filt === f}">${f === "todas" ? "Todas" : ESTADOS[f]}</button>`).join("")}
+    <div class="row between"><div class="label">Mi repertorio</div><div class="row" style="gap:6px"><span class="chip good">${(data.canciones || []).filter(s => s.estado === "dominada").length} dominadas</span><span class="chip">${(data.canciones || []).filter(s => s.estado === "practicando").length} en práctica</span>${dueReviews().length ? `<span class="chip acc">${dueReviews().length} por repasar</span>` : ""}</div></div>
+    <input type="search" id="sSearch" placeholder="Buscar canción o artista en las ${(data.canciones || []).length} disponibles…" value="${esc(songQuery)}" aria-label="Buscar en mi repertorio">
+    <div class="seg wrap" role="radiogroup" aria-label="Filtrar canciones" id="sFilt">
+      ${["todas", "practicando", "pendiente", "dominada", "repasar"].map(f => `<button role="radio" data-f="${f}" aria-checked="${filt === f}">${f === "todas" ? "Todas" : f === "repasar" ? "Por repasar" : ESTADOS[f]}</button>`).join("")}
     </div>
     <div class="repfilters">
       <select id="sCat" aria-label="Categoría"><option value="todas">Todas las categorías</option>${Object.entries(CATS).filter(([k]) => (data.canciones || []).some(s => (s.cat || "otras") === k)).map(([k, v]) => `<option value="${k}" ${catF === k ? "selected" : ""}>${v} (${(data.canciones || []).filter(s => (s.cat || "otras") === k).length})</option>`).join("")}</select>
       <div class="seg" role="radiogroup" aria-label="Dificultad" id="sDif">${["todas", "facil", "intermedia", "avanzada"].map(d => `<button role="radio" data-d="${d}" aria-checked="${difF === d}">${d === "todas" ? "Toda dificultad" : DIFF[d]}</button>`).join("")}</div>
     </div>
-    <div>${songsHTML()}</div>
+    <div id="sList">${songsHTML()}</div>
     <details>
       <summary>Agregar canción</summary>
       <div class="stack" style="margin-top:10px">
@@ -124,30 +128,48 @@ function render() {
   bind(); paintRecs();
 }
 
-let filt = "todas", catF = "todas", difF = "todas";
+let filt = "todas", catF = "todas", difF = "todas", songQuery = "";
 function songsHTML() {
-  const list = (data.canciones || []).filter(s => (filt === "todas" || s.estado === filt) && (catF === "todas" || (s.cat || "otras") === catF) && (difF === "todas" || difficulty(s.nivel) === difF));
+  const q = songQuery.trim().toLowerCase();
+  const list = (data.canciones || []).filter(s => {
+    if (filt === "repasar" && !isDueReview(s)) return false;
+    if (filt !== "todas" && filt !== "repasar" && s.estado !== filt) return false;
+    if (catF !== "todas" && (s.cat || "otras") !== catF) return false;
+    if (difF !== "todas" && difficulty(s.nivel) !== difF) return false;
+    if (q && !(s.titulo + " " + s.artista).toLowerCase().includes(q)) return false;
+    return true;
+  });
   if (!list.length) return `<div class="empty">No hay canciones con estos filtros.</div>`;
   const order = { practicando: 0, pendiente: 1, dominada: 2 };
   const sorted = list.slice().sort((a, b) => (a.nivel || 1) - (b.nivel || 1) || order[a.estado] - order[b.estado] || a.titulo.localeCompare(b.titulo));
   // agrupa por categoría, en el orden de CATS
   return Object.keys(CATS).map(k => {
     const g = sorted.filter(s => (s.cat || "otras") === k); if (!g.length) return "";
-    return `<details class="repcat" ${catF !== "todas" || filt !== "todas" || difF !== "todas" || k === openCat ? "open" : ""} data-cat="${k}"><summary><span>${CATS[k]}</span><span class="note">${g.length}</span></summary>${g.map(songRow).join("")}</details>`;
+    return `<details class="repcat" ${q || catF !== "todas" || filt !== "todas" || difF !== "todas" || k === openCat ? "open" : ""} data-cat="${k}"><summary><span>${CATS[k]}</span><span class="note">${g.length}</span></summary>${g.map(songRow).join("")}</details>`;
   }).join("");
 }
 let openCat = "rock80";
 function songRow(s) {
-  const d = difficulty(s.nivel), tb = tabForSong(s.titulo), seq = (data.secuencias || []).find(q => q.cancion === s.id && q.acordes.length > 1);
+  const d = difficulty(s.nivel), tb = tabForSong(s.titulo), seq = (data.secuencias || []).find(q => q.cancion === s.id && q.acordes.length > 1), due = isDueReview(s);
   return `
     <div class="songrow">
-      <div style="min-width:0"><div class="t">${esc(s.titulo)} <span class="dchip ${d}">${DIFF[d]}</span></div><div class="a">${esc(s.artista)}${s.anio ? ` · ${s.anio}` : ""} · nivel ${s.nivel || 1}${s.bpmMeta ? ` · ≈ ${s.bpmMeta} BPM` : ""}${s.capo > 0 ? ` · capo ${s.capo}` : s.capo < 0 ? " · ½ tono abajo" : ""}</div>${s.tip ? `<div class="a tipline">${esc(s.tip)}</div>` : ""}
-        <span class="row" style="gap:12px">${tb ? `<a class="note" href="#" data-tab="${esc(tb.id)}"><b>Practicar tab</b></a>` : ""}${seq ? `<a class="note" href="#" data-seq="${seq.id}">Practicar acordes</a>` : ""}${s.rasgueo && PATS[s.rasgueo] ? `<a class="note" href="#" data-strum="${s.rasgueo}">Rasgueo: ${esc(PATS[s.rasgueo])}</a>` : ""}<a class="note" href="https://www.songsterr.com/?pattern=${encodeURIComponent(s.titulo + " " + s.artista)}" target="_blank" rel="noopener">Songsterr</a></span></div>
+      <div style="min-width:0"><div class="t">${esc(s.titulo)} <span class="dchip ${d}">${DIFF[d]}</span>${due ? ` <span class="chip acc">Repasar</span>` : ""}</div><div class="a">${esc(s.artista)}${s.anio ? ` · ${s.anio}` : ""} · nivel ${s.nivel || 1}${s.bpmMeta ? ` · ≈ ${s.bpmMeta} BPM` : ""}${s.capo > 0 ? ` · capo ${s.capo}` : s.capo < 0 ? " · ½ tono abajo" : ""}</div>${s.tip ? `<div class="a tipline">${esc(s.tip)}</div>` : ""}
+        <span class="row" style="gap:12px">${tb ? `<a class="note" href="#" data-tab="${esc(tb.id)}"><b>Practicar tab</b></a>` : ""}${seq ? `<a class="note" href="#" data-seq="${seq.id}">Practicar acordes</a>` : ""}${s.rasgueo && PATS[s.rasgueo] ? `<a class="note" href="#" data-strum="${s.rasgueo}">Rasgueo: ${esc(PATS[s.rasgueo])}</a>` : ""}${due ? `<a class="note" href="#" data-rev="${s.id}"><b>✓ Repasada</b></a>` : ""}<a class="note" href="https://www.songsterr.com/?pattern=${encodeURIComponent(s.titulo + " " + s.artista)}" target="_blank" rel="noopener">Songsterr</a></span></div>
       <div class="row" style="flex-wrap:nowrap">
         <select data-song="${s.id}" aria-label="Estado de ${esc(s.titulo)}" style="min-height:38px;padding:6px">${Object.entries(ESTADOS).map(([k, v]) => `<option value="${k}" ${s.estado === k ? "selected" : ""}>${v}</option>`).join("")}</select>
         <button class="icon-btn" data-del="${s.id}" aria-label="Quitar ${esc(s.titulo)}" style="width:38px;height:38px;font-size:1rem">✕</button>
       </div>
     </div>`;
+}
+function heatmapHTML() {
+  const goal = data.ajustes.rutinaMin || 30, cells = [];
+  for (let i = 55; i >= 0; i--) {
+    const d = new Date(); d.setDate(d.getDate() - i);
+    const k = dayKey(d), m = Math.round(minutesOn(k));
+    const lvl = m <= 0 ? 0 : m < goal * .5 ? 1 : m < goal ? 2 : 3;
+    cells.push(`<i class="hm-cell hm-${lvl}" title="${k}: ${m} min"></i>`);
+  }
+  return `<div class="heatmap" aria-label="Actividad de las últimas 8 semanas">${cells.join("")}</div>`;
 }
 function recordsHTML() {
   const best = {};
@@ -174,26 +196,33 @@ function dailyChart() {
   return s + `</svg>`;
 }
 
-function bind() {
-  root.querySelectorAll("[data-goal]").forEach(b => b.onclick = () => toggleGoal(b.dataset.goal));
-  root.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { filt = b.dataset.f; render(); setTimeout(() => $("#repertorio", root).scrollIntoView({ block: "start" }), 0); });
-  root.querySelectorAll("[data-d]").forEach(b => b.onclick = () => { difF = b.dataset.d; render(); setTimeout(() => $("#repertorio", root).scrollIntoView({ block: "start" }), 0); });
-  $("#sCat", root).onchange = e => { catF = e.target.value; render(); setTimeout(() => $("#repertorio", root).scrollIntoView({ block: "start" }), 0); };
-  root.querySelectorAll(".repcat").forEach(d => d.addEventListener("toggle", () => { if (d.open) openCat = d.dataset.cat; }));
-  root.querySelectorAll("[data-strum]").forEach(a => a.onclick = e => { e.preventDefault(); window.dispatchEvent(new CustomEvent("riff:go", { detail: { view: "practicar", opts: { tab: "rasgueo", pattern: a.dataset.strum } } })); });
-  root.querySelectorAll("[data-seq]").forEach(a => a.onclick = e => { e.preventDefault(); window.dispatchEvent(new CustomEvent("riff:go", { detail: { view: "practicar", opts: { tab: "secuencia", seq: a.dataset.seq } } })); });
-  root.querySelectorAll("[data-tab]").forEach(a => a.onclick = e => { e.preventDefault(); window.dispatchEvent(new CustomEvent("riff:go", { detail: { view: "practicar", opts: { tab: "tabs", tabId: a.dataset.tab } } })); });
-  root.querySelectorAll("[data-song]").forEach(s => s.onchange = () => {
-    const song = data.canciones.find(x => x.id === s.dataset.song); song.estado = s.value; save();
+function bindSongs(scope) {
+  scope.querySelectorAll(".repcat").forEach(d => d.addEventListener("toggle", () => { if (d.open) openCat = d.dataset.cat; }));
+  scope.querySelectorAll("[data-strum]").forEach(a => a.onclick = e => { e.preventDefault(); window.dispatchEvent(new CustomEvent("riff:go", { detail: { view: "practicar", opts: { tab: "rasgueo", pattern: a.dataset.strum } } })); });
+  scope.querySelectorAll("[data-seq]").forEach(a => a.onclick = e => { e.preventDefault(); window.dispatchEvent(new CustomEvent("riff:go", { detail: { view: "practicar", opts: { tab: "secuencia", seq: a.dataset.seq } } })); });
+  scope.querySelectorAll("[data-tab]").forEach(a => a.onclick = e => { e.preventDefault(); window.dispatchEvent(new CustomEvent("riff:go", { detail: { view: "practicar", opts: { tab: "tabs", tabId: a.dataset.tab } } })); });
+  scope.querySelectorAll("[data-rev]").forEach(a => a.onclick = e => { e.preventDefault(); markReviewed(a.dataset.rev); toast("Repaso registrado ✓"); });
+  scope.querySelectorAll("[data-song]").forEach(s => s.onchange = () => {
+    const song = data.canciones.find(x => x.id === s.dataset.song); song.estado = s.value;
+    if ((s.value === "practicando" || s.value === "dominada") && !song.ultimoRepaso) song.ultimoRepaso = new Date().toISOString();
+    save();
     if (s.value === "dominada") toast(`¡${song.titulo} dominada!`);
   });
-  root.querySelectorAll("[data-del]").forEach(b => {
+  scope.querySelectorAll("[data-del]").forEach(b => {
     let armed = false;
     b.onclick = () => {
       if (!armed) { armed = true; b.textContent = "¿Sí?"; b.style.width = "auto"; b.style.padding = "0 10px"; setTimeout(() => { armed = false; b.textContent = "✕"; b.style.width = "38px"; b.style.padding = ""; }, 3000); return; }
       data.canciones = data.canciones.filter(x => x.id !== b.dataset.del); save();
     };
   });
+}
+function bind() {
+  root.querySelectorAll("[data-goal]").forEach(b => b.onclick = () => toggleGoal(b.dataset.goal));
+  root.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { filt = b.dataset.f; render(); setTimeout(() => $("#repertorio", root).scrollIntoView({ block: "start" }), 0); });
+  root.querySelectorAll("[data-d]").forEach(b => b.onclick = () => { difF = b.dataset.d; render(); setTimeout(() => $("#repertorio", root).scrollIntoView({ block: "start" }), 0); });
+  $("#sCat", root).onchange = e => { catF = e.target.value; render(); setTimeout(() => $("#repertorio", root).scrollIntoView({ block: "start" }), 0); };
+  $("#sSearch", root).oninput = e => { songQuery = e.target.value; const box = $("#sList", root); box.innerHTML = songsHTML(); bindSongs(box); };
+  bindSongs($("#sList", root));
   $("#nsAdd", root).onclick = () => {
     const t = $("#nsT", root).value.trim(); if (!t) { toast("Escribe el título de la canción"); return; }
     data.canciones.push({ id: "u" + Date.now(), titulo: t, artista: $("#nsA", root).value.trim(), bpmMeta: +$("#nsB", root).value || null, nivel: +$("#nsN", root).value, cat: $("#nsC", root).value, estado: "practicando", notas: "" });

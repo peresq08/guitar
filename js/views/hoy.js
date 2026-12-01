@@ -1,5 +1,5 @@
-import { data, save, logSession, bestFor, toast, esc, $, setRoutineRunning } from "../store.js";
-import { currentLevel, levelProgress, nextGoal, buildRoutine, LEVELS, EXTRA_GOALS } from "../plan.js";
+import { data, save, logSession, bestFor, toast, esc, $, setRoutineRunning, dayKey, minutesOn } from "../store.js";
+import { currentLevel, levelProgress, nextGoal, buildRoutine, LEVELS, EXTRA_GOALS, dueReviews, markReviewed } from "../plan.js";
 import { tabForSong } from "../tabs/biblioteca.js";
 import { diagram } from "../chords.js";
 import { chime, ctx, keepAwake } from "../audio.js";
@@ -68,19 +68,30 @@ function render() {
   const g = lg || EXTRA_GOALS.filter(x => !x.auto()).map(x => ({ x, r: (([v, m]) => v / m)(x.prog()) })).sort((a, b) => b.r - a.r)[0]?.x;
   const gp = g && g.prog ? g.prog() : null;
   const b = R.blocks[R.i];
+  const todayMin = Math.round(minutesOn(dayKey(new Date())));
+  const goalMin = data.ajustes.rutinaMin || 30;
+  const tunedToday = data.ajustes.ultimoAfinado === dayKey(new Date());
+  const reviews = dueReviews().slice(0, 3);
   root.innerHTML = `
   <div class="cols" style="--cols:minmax(0,1.55fr) minmax(0,1fr)">
   <div class="col">
   <div class="panel screen">
+    <div class="today-bar">
+      <div class="stack" style="gap:4px;flex:1;min-width:150px">
+        <div class="row between"><span class="note">Meta de hoy</span><b class="num" style="font-size:.88rem">${todayMin} / ${goalMin} min</b></div>
+        <div class="bar"><div style="width:${Math.min(100, Math.round(todayMin / goalMin * 100))}%"></div></div>
+      </div>
+      <button class="btn small" id="hTune">${tunedToday ? "Afinada ✓" : "Afinar"}</button>
+    </div>
     <div class="row between">
-      <div><div class="label">Rutina de hoy</div><h2>${R.finished ? "Rutina terminada" : esc(b.n)}</h2>${!R.finished && b.weak ? `<span class="chip acc" title="Este bloque sale de lo que más te ha costado en tus prácticas">Según tus datos</span>` : ""}</div>
+      <div><div class="label">${b.review ? "Repaso espaciado" : "Rutina de hoy"}</div><h2>${R.finished ? "Rutina terminada" : esc(b.n)}</h2>${!R.finished && b.weak ? `<span class="chip acc" title="Este bloque sale de lo que más te ha costado en tus prácticas">Según tus datos</span>` : ""}</div>
       <div class="big" id="hBig">${fmt(Math.ceil(R.left))}</div>
     </div>
     ${R.finished ? "" : `
     <div class="bar"><div id="hBar" style="width:${100 * (1 - R.left / (b.min * 60))}%"></div></div>
     <div class="player">
-      ${b.song ? `<div class="song"><div class="label">Canción del día</div><h3>${esc(b.song.titulo)}</h3><span class="muted">${esc(b.song.artista)}${b.song.anio ? ` · ${b.song.anio}` : ""}${b.song.bpmMeta ? ` · original ≈ ${b.song.bpmMeta} BPM` : ""}${b.song.capo > 0 ? ` · capo ${b.song.capo}` : b.song.capo < 0 ? " · ½ tono abajo" : ""}</span><p>${esc(b.song.tip || b.song.notas || "Tócala junto a la grabación. Si una parte cuesta, aíslala y repítela lento.")}</p>
-        <div class="row">${tabForSong(b.song.titulo) ? `<button class="btn small primary" id="hTab">Practicar su tab</button>` : ""}${seqFor(b.song) ? `<button class="btn small ${tabForSong(b.song.titulo) ? "" : "primary"}" id="hSeq">Practicar sus acordes</button>` : ""}${b.song.rasgueo ? `<button class="btn small" id="hStrum">Su rasgueo</button>` : ""}<a class="btn small" href="https://www.songsterr.com/?pattern=${encodeURIComponent(b.song.titulo + " " + b.song.artista)}" target="_blank" rel="noopener">Songsterr</a></div></div>` : `<p>${esc(b.tip)}</p>`}
+      ${b.song ? `<div class="song"><div class="label">${b.review ? "Canción por repasar" : "Canción del día"}</div><h3>${esc(b.song.titulo)}</h3><span class="muted">${esc(b.song.artista)}${b.song.anio ? ` · ${b.song.anio}` : ""}${b.song.bpmMeta ? ` · original ≈ ${b.song.bpmMeta} BPM` : ""}${b.song.capo > 0 ? ` · capo ${b.song.capo}` : b.song.capo < 0 ? " · ½ tono abajo" : ""}</span><p>${esc(b.song.tip || b.song.notas || "Tócala junto a la grabación. Si una parte cuesta, aíslala y repítela lento.")}</p>
+        <div class="row">${tabForSong(b.song.titulo) ? `<button class="btn small primary" id="hTab">Practicar su tab</button>` : ""}${seqFor(b.song) ? `<button class="btn small ${tabForSong(b.song.titulo) ? "" : "primary"}" id="hSeq">Practicar sus acordes</button>` : ""}${b.song.rasgueo ? `<button class="btn small" id="hStrum">Su rasgueo</button>` : ""}${b.review ? `<button class="btn small" id="hReviewed">✓ Ya la repasé</button>` : ""}<a class="btn small" href="https://www.songsterr.com/?pattern=${encodeURIComponent(b.song.titulo + " " + b.song.artista)}" target="_blank" rel="noopener">Songsterr</a></div></div>` : `<p>${esc(b.tip)}</p>`}
       ${b.chords ? `<div class="chords">${b.chords.map(c => diagram(c)).join("")}</div>` : ""}
       ${b.tool ? `<button class="btn small" id="hTool" style="align-self:flex-start">${{ cambios: "Abrir reto de cambios", metro: "Abrir metrónomo", jam: "Abrir Jam", rasgueo: "Abrir entrenador de rasgueo", tabs: "Abrir la tab en ese compás" }[b.tool]}</button>` : ""}
     </div>`}
@@ -91,7 +102,7 @@ function render() {
     ${R.finished ? `<div class="panel hl"><h3>¡Bien hecho!</h3><p>Practicaste ${Math.max(1, Math.round(R.practiced / 60))} minutos y ya quedaron guardados en tu racha.</p>
       <div class="row"><button class="btn primary" id="hSave">Nueva rutina</button></div></div>` : ""}
     ${!R.finished && !R.run && R.practiced >= 30 ? `<p class="note">Llevas ${fmt(R.practiced)} de práctica guardados. Si cierras la app, aquí sigue tu rutina hoy.</p>` : ""}
-    <ol class="steps">${R.blocks.map((x, k) => `<li class="${R.done[k] ? "done" : ""} ${k === R.i && !R.finished ? "cur" : ""}"><span class="dot"></span><span>${esc(x.n)}</span><span class="t">${x.min} min</span></li>`).join("")}</ol>
+    <ol class="steps">${R.blocks.map((x, k) => `<li class="${R.done[k] ? "done" : ""} ${k === R.i && !R.finished ? "cur" : ""}" data-step="${k}" title="Ir a este bloque"><span class="dot"></span><span>${esc(x.n)}</span><span class="t">${x.min} min</span></li>`).join("")}</ol>
     <div class="row between">
       <span class="note">Duración</span>
       <div class="seg" role="radiogroup" aria-label="Duración de la rutina" style="flex:0 1 220px">
@@ -118,6 +129,22 @@ function render() {
     <button class="btn small" id="hViewPlan" style="align-self:flex-start">Ver mi camino</button>
   </div>
 
+  ${reviews.length ? `<div class="panel">
+    <div class="row between"><div class="label">Repaso espaciado</div><span class="chip acc">${dueReviews().length} pendientes</span></div>
+    <p class="note">Toca estas canciones de vez en cuando para que no se olviden.</p>
+    <div class="stack" style="gap:8px">${reviews.map(s => {
+      const tb = tabForSong(s.titulo), sq = seqFor(s);
+      return `<div class="row between" style="gap:8px">
+        <span style="min-width:0"><b>${esc(s.titulo)}</b> <small class="note">· ${esc(s.artista)}</small></span>
+        <span class="row" style="gap:6px;flex-wrap:nowrap">
+          ${tb ? `<button class="btn small" data-rtab="${esc(tb.id)}">Tab</button>` : ""}
+          ${sq ? `<button class="btn small" data-rseq="${sq.id}">Acordes</button>` : ""}
+          <button class="btn small" data-rdone="${s.id}" title="Marcar como repasada">✓</button>
+        </span>
+      </div>`;
+    }).join("")}</div>
+  </div>` : ""}
+
   <div class="panel">
     <div class="label">¿Practicaste por tu cuenta?</div>
     <div class="row">
@@ -133,11 +160,22 @@ function render() {
 
 function bind() {
   $("#hViewPlan", root).onclick = () => goTo("progreso", { focus: "camino" });
+  $("#hTune", root).onclick = () => goTo("afinador");
   const b = R.blocks[R.i];
   $("#hTab", root)?.addEventListener("click", () => { const tb = tabForSong(b.song.titulo); if (tb) goTo("practicar", { tab: "tabs", tabId: tb.id }); });
   $("#hStrum", root)?.addEventListener("click", () => goTo("practicar", { tab: "rasgueo", pattern: b.song.rasgueo }));
   $("#hSeq", root)?.addEventListener("click", () => goTo("practicar", { tab: "secuencia", seq: seqFor(b.song).id }));
+  $("#hReviewed", root)?.addEventListener("click", () => { markReviewed(b.song.id); R.done[R.i] = true; advance(); persist(); toast(`${b.song.titulo} repasada ✓`); render(); });
   $("#hTool", root)?.addEventListener("click", () => goTo("practicar", { tab: b.tool, pair: b.pair, mode: b.mode, pattern: b.pattern, tabId: b.tabId, tabPista: b.tabPista, tabSel: b.tabSel, tabMode: b.tabMode }));
+  root.querySelectorAll("[data-step]").forEach(li => li.onclick = () => {
+    if (R.finished) return;
+    const k = +li.dataset.step;
+    if (k === R.i) return;
+    R.i = k; R.left = R.blocks[k].min * 60; persist(); render();
+  });
+  root.querySelectorAll("[data-rtab]").forEach(btn => btn.onclick = () => goTo("practicar", { tab: "tabs", tabId: btn.dataset.rtab }));
+  root.querySelectorAll("[data-rseq]").forEach(btn => btn.onclick = () => goTo("practicar", { tab: "secuencia", seq: btn.dataset.rseq }));
+  root.querySelectorAll("[data-rdone]").forEach(btn => btn.onclick = () => { markReviewed(btn.dataset.rdone); toast("Repaso registrado ✓"); render(); });
   $("#hStart", root)?.addEventListener("click", () => {
     ctx();
     if (R.run) pause();

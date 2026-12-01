@@ -881,8 +881,12 @@ select optgroup{font-weight:700;color:var(--muted)}
 .focus #v-practicar #msBoard{flex:1 1 auto;display:flex;align-items:center}
 .focus #v-practicar #msBoard svg{max-height:none!important;height:100%}
 @media (min-width:1000px) and (max-width:1499px){
-  #v-practicar .subtabs button{padding:7px 10px;font-size:.86rem}
+  #v-practicar .subtabs{gap:2px;left:calc(50% - 36px)}
+  #v-practicar .subtabs button{padding:6px 7px;font-size:.81rem}
+  .viewtools{margin-left:auto}
+  #tgFocus span{display:none}
   .streak > span:first-child{display:none}
+  .qj-btn span,.qj-btn kbd{display:none}
 }
 @media (min-width:1000px) and (max-height:760px){
   .msboard svg{max-height:140px!important}
@@ -920,3 +924,78 @@ select optgroup{font-weight:700;color:var(--muted)}
 .ced-fx{width:34px;text-align:center;color:var(--muted)}
 .ced-err{color:var(--led);min-height:1em;margin:0}
 @media (max-width:640px){ .ced-main{grid-template-columns:1fr} .ced-grid{grid-template-columns:repeat(6,40px)} }
+
+/* =====================================================================
+   v4.0 · Mejoras UX y nuevas herramientas
+   ===================================================================== */
+.view:not([hidden]){animation:viewIn .16s ease-out}
+@keyframes viewIn{from{opacity:.65;transform:translateY(4px)}to{opacity:1;transform:none}}
+.panel.screen::-webkit-scrollbar{width:6px;height:6px}
+.panel.screen::-webkit-scrollbar-thumb{background:rgba(255,255,255,.15);border-radius:99px}
+
+/* Botón y paleta de búsqueda universal (Ctrl+K o /) */
+.qj-btn{gap:6px;padding:6px 10px}
+.qj-btn kbd{font-family:var(--mono);font-size:.72rem;padding:1px 5px;border:1px solid var(--line);border-radius:5px;color:var(--muted);background:var(--panel2)}
+@media (max-width:640px){ .qj-btn span,.qj-btn kbd{display:none} }
+.qj-overlay{position:fixed;inset:0;z-index:80;background:rgba(6,9,13,.66);backdrop-filter:blur(6px);display:flex;align-items:flex-start;justify-content:center;padding:min(10vh,72px) 14px 14px}
+.qj-box{width:min(640px,100%);background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:0 24px 60px -12px rgba(0,0,0,.65);overflow:hidden;display:flex;flex-direction:column;max-height:min(76vh,560px)}
+.qj-top{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);color:var(--muted)}
+.qj-top input{flex:1;min-height:36px;padding:6px 8px;border:0!important;background:transparent!important;outline:none;font-size:1rem;color:var(--ink)}
+.qj-list{list-style:none;margin:0;padding:8px;overflow-y:auto;display:flex;flex-direction:column;gap:4px}
+.qj-row{display:flex;align-items:center;gap:6px;border-radius:10px;padding:2px;transition:background .1s}
+.qj-row.on,.qj-row:hover{background:rgba(242,163,58,.12)}
+.qj-item{all:unset;box-sizing:border-box;cursor:pointer;flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:8px 10px}
+.qj-kind{font-family:var(--mono);font-size:.72rem;font-weight:700;padding:2px 7px;border-radius:6px;background:rgba(255,255,255,.07);color:var(--accent);flex:0 0 auto;min-width:74px;text-align:center}
+.qj-main{display:flex;flex-direction:column;min-width:0}
+.qj-main b{font-family:var(--display);font-size:1.15rem;line-height:1.1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qj-main small{color:var(--muted);font-size:.8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qj-act{flex:0 0 auto;min-height:32px;padding:4px 10px;font-size:.8rem}
+.qj-foot{display:flex;gap:16px;padding:9px 14px;border-top:1px solid var(--line);font-size:.78rem}
+.qj-foot kbd{font-family:var(--mono);padding:1px 5px;border:1px solid var(--line);border-radius:5px}
+
+/* Escáner de limpieza cuerda por cuerda */
+.scan-head{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
+.scan-head .chord svg{width:78px;height:96px}
+.scan-say{padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid var(--line);font-size:.94rem;line-height:1.35}
+.scan-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.scan-row{display:grid;grid-template-columns:80px 1fr auto;gap:10px;align-items:center;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.02);font-size:.92rem}
+.scan-row.cur{border-color:var(--accent);background:rgba(242,163,58,.12)}
+.scan-row.ok{border-color:rgba(65,209,132,.45);background:rgba(65,209,132,.1)}
+.scan-row.warn{border-color:rgba(255,178,63,.5)}
+.scan-row.mute{opacity:.48}
+.scan-str{font-family:var(--mono);font-weight:700}
+.scan-fret b{color:var(--accent);margin-left:6px}
+.scan-st{font-size:.82rem;font-weight:700;color:var(--muted)}
+.scan-row.cur .scan-st{color:var(--accent)}
+.scan-row.ok .scan-st{color:var(--good)}
+
+/* Dedo ancla en Cambios */
+.anchor-tip{font-size:.94rem;line-height:1.4;color:var(--ink)}
+
+/* Entrenador de oído */
+.ear-opts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.ear-opt{min-height:48px;justify-content:center}
+.ear-opt.ok{background:rgba(65,209,132,.22)!important;border-color:var(--good)!important;color:var(--good)!important}
+.ear-opt.wrong{background:rgba(255,92,79,.2)!important;border-color:var(--led)!important;color:var(--led)!important}
+
+/* Meta diaria y pasos clicables en Hoy */
+.today-bar{display:flex;align-items:center;gap:12px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.steps li[data-step]{cursor:pointer;transition:background .12s}
+.steps li[data-step]:hover{background:rgba(255,255,255,.06)}
+
+/* Afinador: progreso por cuerda y aviso listo */
+.strings button{position:relative}
+.strings button.tuned{border-color:var(--good);color:var(--good)}
+.strings button.tuned::after{content:"✓";position:absolute;top:3px;right:5px;font-size:.7rem;font-weight:800;color:var(--good)}
+.tuner-ready{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:10px;border:1px solid rgba(65,209,132,.45);background:rgba(65,209,132,.12);font-size:.9rem;font-weight:600;width:100%}
+
+/* Badges limpios en Acordes y Heatmap en Progreso */
+#sFilt button{font-size:.84rem;padding:7px 6px}
+.lib .chord{position:relative}
+.lib .chord.clean{border-color:rgba(35,136,90,.45)}
+.lib .chord.clean::after{content:"✓";position:absolute;top:5px;right:7px;font-size:.72rem;font-weight:800;color:var(--good)}
+.heatmap{display:grid;grid-template-columns:repeat(8,1fr);grid-auto-flow:column;grid-template-rows:repeat(7,1fr);gap:4px;max-width:280px}
+.hm-cell{display:block;width:100%;aspect-ratio:1;border-radius:4px;background:var(--line)}
+.hm-1{background:color-mix(in srgb,var(--accent) 32%,var(--line))}
+.hm-2{background:color-mix(in srgb,var(--accent) 65%,var(--line))}
+.hm-3{background:var(--accent)}

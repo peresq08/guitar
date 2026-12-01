@@ -113,12 +113,14 @@ const jamMin = () => (data.jams || []).reduce((a, j) => a + (j.min || 0), 0);
 const jamBestPct = () => (data.jams || []).reduce((m, j) => Math.max(m, j.pct || 0), 0);
 const jamEstilos = () => new Set((data.jams || []).map(j => j.estilo)).size;
 const propios = () => Object.keys(data.acordesPropios || {}).length;
+const limpios = () => Object.keys(data.acordesLimpios || {}).length;
+const oidoOk = () => (data.oido || {}).aciertos || 0;
 const grabaciones = () => data.grabaciones || 0;
 const metroMin = () => (data.sesiones || []).filter(s => s.tipo === "metro").reduce((a, s) => a + s.min, 0);
 
 // Metas extra: no bloquean los niveles; se van marcando solas con lo que practicas.
 const G = (id, area, t, val, meta, unidad = "") => ({ id: "x-" + id, area, t, auto: () => val() >= meta, prog: () => [Math.floor(val()), meta], unidad });
-export const EXTRA_AREAS = { constancia: "Constancia", cambios: "Cambios de acordes", ritmo: "Rasgueo y ritmo", secuencias: "Secuencias", tabs: "Tabs", mastil: "Mástil", jam: "Jam e improvisación", repertorio: "Repertorio", creatividad: "Grabaciones y acordes propios" };
+export const EXTRA_AREAS = { constancia: "Constancia", cambios: "Cambios de acordes", ritmo: "Rasgueo y ritmo", secuencias: "Secuencias", tabs: "Tabs", mastil: "Mástil", jam: "Jam e improvisación", repertorio: "Repertorio", oido: "Oído y técnica", creatividad: "Grabaciones y acordes propios" };
 export const EXTRA_GOALS = [
   G("dias3", "constancia", "Practicar 3 días seguidos", () => Math.max(streak(), bestStreak()), 3),
   G("dias14", "constancia", "Racha de 14 días", () => Math.max(streak(), bestStreak()), 14),
@@ -176,6 +178,11 @@ export const EXTRA_GOALS = [
   G("dom1", "repertorio", "Dominar tu primera canción", dominadas, 1),
   G("dom5", "repertorio", "Dominar 5 canciones", dominadas, 5),
   G("dom20", "repertorio", "Dominar 20 canciones", dominadas, 20),
+
+  G("limpios5", "oido", "Pasar el escáner limpio en 5 acordes", limpios, 5),
+  G("limpios15", "oido", "Pasar el escáner limpio en 15 acordes", limpios, 15),
+  G("oido20", "oido", "20 aciertos en el entrenador de oído", oidoOk, 20),
+  G("oido50", "oido", "50 aciertos en el entrenador de oído", oidoOk, 50),
 
   G("rec1", "creatividad", "Hacer tu primera grabación", grabaciones, 1),
   G("rec10", "creatividad", "Hacer 10 grabaciones", grabaciones, 10),
@@ -520,8 +527,29 @@ export function weakSpots() {
   return out.slice(0, 2);
 }
 
+export const SRS_DAYS = [3, 7, 14, 30];
+export function isDueReview(song, now = Date.now()) {
+  if (!song || (song.estado !== "practicando" && song.estado !== "dominada") || !song.ultimoRepaso) return false;
+  const days = (now - new Date(song.ultimoRepaso).getTime()) / 864e5;
+  const wait = SRS_DAYS[Math.min(song.repasos || 0, SRS_DAYS.length - 1)];
+  return days >= wait;
+}
+export function dueReviews(now = Date.now()) {
+  return (data.canciones || [])
+    .filter(s => isDueReview(s, now))
+    .sort((a, b) => new Date(a.ultimoRepaso).getTime() - new Date(b.ultimoRepaso).getTime());
+}
+export function markReviewed(songId) {
+  const s = (data.canciones || []).find(x => x.id === songId);
+  if (!s) return;
+  s.ultimoRepaso = new Date().toISOString();
+  s.repasos = (s.repasos || 0) + 1;
+  save();
+}
+
 export function buildRoutine(total = data.ajustes.rutinaMin || 30, l = currentLevel()) {
   const song = songOfDay(l);
+  const due = dueReviews();
   const pair = l.pair.join(" ↔ ");
   const blocks = [
     { n: "Calentamiento", w: 3, tip: l.scale
@@ -537,6 +565,7 @@ export function buildRoutine(total = data.ajustes.rutinaMin || 30, l = currentLe
       : l.power
         ? { n: "Power chords y palm mute", w: 7, tip: "Corcheas abajo con palm mute en E5, G5 y A5 en el entrenador de rasgueo. Cuando salga parejo, prueba el galope.", chords: ["E5", "G5", "A5"], tool: "rasgueo", pattern: "rapido" }
         : { n: "Ritmo", w: 7, tip: l.id === 1 ? "Patrón Pop básico en el entrenador de rasgueo. Mantén el brazo en movimiento aunque no toques las cuerdas." : "Un patrón de rasgueo con los acordes del nivel. Cuando el Pop básico salga limpio, prueba Rock en corcheas o Funk 1.", tool: "rasgueo", pattern: l.id === 1 ? "pop" : "rock8" },
+    ...(due.length ? [{ n: "Repaso de repertorio", w: 4, review: true, song: due[0] }] : []),
     { n: "Canción del día", w: 10, song },
   ];
   const W = blocks.reduce((a, b) => a + b.w, 0);
