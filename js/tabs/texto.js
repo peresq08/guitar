@@ -14,18 +14,65 @@ const STD = { 4: [43, 38, 33, 28], 5: [43, 38, 33, 28, 23], 6: [64, 59, 55, 50, 
 export const stdTuning = n => STD[n] || STD[6];
 const PC = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 };
 
-// Un renglón de tab: etiqueta opcional (e, B, G, D#, Eb…), una barra o dos puntos, y el resto con guiones y números.
-const LINE = /^\s*([A-Ga-g](?:#|b)?)?\s*(\|\|?|:|\[)?(.*)$/;
+// Un renglón de tab: etiqueta opcional (e, B, G, D#, Eb…), barra (|, ||, |:, [) y el resto con guiones y números.
+const LINE = /^\s*([A-Ga-g](?:#|b)?)?\s*(?:\|\|?:?|:\||:|\[)?(.*)$/;
+const RHYTHM_TICKS = { W: Q * 4, H: Q * 2, Q, E: Q / 2, S: Q / 4, T: Q / 8 };
+const TUNING_PRESETS = [
+  [/\bdrop\s*c\s*#/i, [63, 58, 54, 49, 44, 37]],
+  [/\bdrop\s*c\b/i, [62, 57, 53, 48, 43, 36]],
+  [/\bdrop\s*d\b/i, [64, 59, 55, 50, 45, 38]],
+  [/\bdadgad\b/i, [62, 57, 55, 50, 45, 38]],
+  [/\bopen\s*g\b/i, [62, 59, 55, 50, 43, 38]],
+  [/\bopen\s*d\b/i, [62, 57, 54, 50, 45, 38]],
+  [/\b(?:eb|d#|half\s*step\s*down|medio\s*tono\s*abajo)\b/i, [63, 58, 54, 49, 44, 39]],
+  [/\b(?:d\s*standard|whole\s*step\s*down|un\s*tono\s*abajo)\b/i, [62, 57, 53, 48, 43, 38]],
+];
+
 function tabLine(raw) {
   const s = raw.replace(/\t/g, "    ").replace(/[–—]/g, "-");
   const m = s.match(LINE); if (!m) return null;
-  const body = m[3] || "";
+  const body = m[2] || "";
   const dashes = (body.match(/-/g) || []).length, solid = body.replace(/\s/g, "").length;
   if (dashes < 4 || dashes / Math.max(1, solid) < .4) return null;
-  if (!m[2] && !m[1] && !/^\s*-/.test(s)) return null;
+  if (!m[1] && !/^\s*(?:\||:|-)/.test(s)) return null;
   // columna donde empieza el contenido: después de la etiqueta y la primera barra
   const start = s.length - body.length;
   return { label: m[1] || null, start, text: s };
+}
+function pmLine(raw) {
+  const s = raw.replace(/\t/g, "    ").replace(/[–—]/g, "-");
+  if (!/^\s*(?:P\.?M\.?|[\s.|_-])+$/i.test(s) || !/P\.?M\.?/i.test(s)) return null;
+  const segs = [];
+  for (const m of s.matchAll(/P\.?M\.?[.\-_=~\s|]*/gi)) {
+    const endTrim = m[0].replace(/[\s|]+$/, "");
+    segs.push([m.index, m.index + Math.max(2, endTrim.length)]);
+  }
+  return segs.length ? segs : null;
+}
+function rhythmLine(raw) {
+  const s = raw.replace(/\t/g, "    ");
+  if (!/^\s*(?:[WHQEST]\.?|\||\s)+$/.test(s) || !/[WHQEST]/.test(s)) return null;
+  const tokens = [];
+  for (const m of s.matchAll(/[WHQEST]\.?/g)) {
+    const base = RHYTHM_TICKS[m[0][0]];
+    if (base) tokens.push({ p: m.index, d: m[0].endsWith(".") ? Math.round(base * 1.5) : base });
+  }
+  return tokens.length ? tokens : null;
+}
+function metaLine(raw, meta) {
+  const s = raw.trim(); if (!s) return false;
+  let hit = false;
+  const bm = s.match(/^(?:tempo|bpm)\s*[:=]\s*(\d{2,3})\b/i) || s.match(/^(\d{2,3})\s*bpm\b/i);
+  if (bm) { const v = +bm[1]; if (v >= 30 && v <= 280) { meta.tempo = v; hit = true; } }
+  const cp = s.match(/^capo\s*[:=]?\s*(\d{1,2})\b/i);
+  if (cp) { meta.capo = Math.min(12, +cp[1]); hit = true; }
+  const tn = s.match(/^(?:tuning|afinaci[oó]n)\s*[:=]\s*(.+)$/i);
+  if (tn) {
+    const p = TUNING_PRESETS.find(([re]) => re.test(tn[1]));
+    if (p) meta.afin = p[1].slice();
+    hit = true;
+  }
+  return hit;
 }
 function heading(raw) {
   const s = raw.trim(); if (!s || s.length > 40) return null;
@@ -35,8 +82,8 @@ function heading(raw) {
   if (/^(e|b|g|d|a)$/i.test(t)) return null;
   return t;
 }
-function labelsToTuning(labels) {
-  const n = labels.length, ref = stdTuning(n);
+function labelsToTuning(labels, fallback = null) {
+  const n = labels.length, ref = fallback && fallback.length === n ? fallback : stdTuning(n);
   if (labels.some(l => !l)) return ref.slice();
   const out = [];
   for (let i = 0; i < n; i++) {
@@ -52,11 +99,27 @@ function labelsToTuning(labels) {
 // Devuelve { tab } o { error }
 export function parseTextTab(text, { titulo = "", artista = "" } = {}) {
   const lines = String(text || "").replace(/\r/g, "").split("\n");
-  const blocks = []; let cur = null, pendingSec = null, lastText = -10;
+  const blocks = [], meta = { tempo: null, capo: 0, afin: null };
+  let cur = null, pendingSec = null, lastText = -10, pendingPm = null, pendingRhythm = null;
   lines.forEach((raw, i) => {
     const L = tabLine(raw);
-    if (L) { if (!cur) { cur = { lines: [], sec: i - lastText <= 2 ? pendingSec : null }; blocks.push(cur); pendingSec = null; } cur.lines.push(L); return; }
+    if (L) {
+      if (!cur) {
+        cur = { lines: [], sec: i - lastText <= 3 ? pendingSec : null, pm: pendingPm, rhythm: pendingRhythm };
+        blocks.push(cur); pendingSec = null; pendingPm = null; pendingRhythm = null;
+      }
+      cur.lines.push(L); return;
+    }
+    const pm = pmLine(raw);
+    if (pm) {
+      if (cur && !cur.pm) cur.pm = pm;
+      else pendingPm = pm;
+      cur = null; return;
+    }
     cur = null;
+    const rh = rhythmLine(raw);
+    if (rh) { pendingRhythm = rh; return; }
+    if (metaLine(raw, meta)) return;
     const h = heading(raw); if (h) { pendingSec = h; lastText = i; }
   });
   const good = blocks.filter(b => b.lines.length >= 4 && b.lines.length <= 8);
@@ -66,7 +129,7 @@ export function parseTextTab(text, { titulo = "", artista = "" } = {}) {
   const strings = +Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
   const use = good.filter(b => b.lines.length === strings);
   const firstLabels = use[0].lines.map(l => l.label);
-  const afin = labelsToTuning(firstLabels);
+  const afin = labelsToTuning(firstLabels, meta.afin);
 
   const cols = [];       // eventos en columnas globales
   const barCols = [];    // columnas donde empieza un compás
@@ -75,10 +138,20 @@ export function parseTextTab(text, { titulo = "", artista = "" } = {}) {
   for (const b of use) {
     const rows = b.lines.map(l => l.text.slice(l.start));
     const W = Math.max(...rows.map(r => r.length));
+    const pmRanges = b.pm || [];
+    const rhTokens = b.rhythm || [];
+    const inPm = absCol => pmRanges.some(([a, z]) => absCol >= a - 1 && absCol <= z);
+    const durAt = absCol => {
+      if (!rhTokens.length) return null;
+      let best = null, bd = 3;
+      for (const rt of rhTokens) { const d = Math.abs(rt.p - absCol); if (d < bd) { bd = d; best = rt.d; } }
+      return best;
+    };
     if (b.sec) secAt.push([base, b.sec]);
     barCols.push(base);
     const notes = [];
     rows.forEach((r, s) => {
+      const sStart = b.lines[s].start;
       for (let p = 0; p < r.length; p++) {
         const ch = r[p];
         if (/\d/.test(ch) && !/\d/.test(r[p - 1] || "")) {
@@ -92,29 +165,30 @@ export function parseTextTab(text, { titulo = "", artista = "" } = {}) {
           if (/b/.test(after)) fl += "b"; if (/~/.test(after)) fl += "~";
           if (before === "<" || before === "*") fl += "*";
           if (before === "(" && after === ")") fl += "g";
-          notes.push({ p, e: q - 1, s, f: +num, fl });
+          if (inPm(sStart + p)) fl += "m";
+          notes.push({ p, e: q - 1, s, f: +num, fl, dur: durAt(sStart + p) });
           p = q - 1;
-        } else if ((ch === "x" || ch === "X") && /[-|]/.test(r[p - 1] || "-") && /[-|]/.test(r[p + 1] || "-")) {
-          notes.push({ p, e: p, s, f: 0, fl: "x" });
+        } else if ((ch === "x" || ch === "X") && /[-|:]/.test(r[p - 1] || "-") && /[-|:]/.test(r[p + 1] || "-")) {
+          notes.push({ p, e: p, s, f: 0, fl: "x", dur: durAt(sStart + p) });
         }
       }
     });
     // barras de compás: columnas donde la mayoría de los renglones tienen "|"
     for (let p = 1; p < W; p++) {
       const bars = rows.filter(r => r[p] === "|").length;
-      if (bars >= Math.ceil(rows.length / 2) && rows.some(r => r[p - 1] !== "|") && p < W - 2) barCols.push(base + p);
+      if (bars >= Math.ceil(rows.length / 2) && rows.some(r => r[p - 1] !== "|" && r[p - 1] !== ":") && p < W - 2) barCols.push(base + p);
     }
     notes.sort((a, b) => a.p - b.p || a.s - b.s);
     let ev = null;
     for (const n of notes) {
-      if (ev && n.p <= ev.e && !ev.n.some(x => x.s === n.s)) { ev.n.push(n); ev.e = Math.max(ev.e, n.e); }
-      else { ev = { p: base + n.p, e: n.e, n: [n] }; ev.e = n.e; ev.p0 = n.p; cols.push(ev); }
+      if (ev && n.p <= ev.e && !ev.n.some(x => x.s === n.s)) { ev.n.push(n); ev.e = Math.max(ev.e, n.e); if (!ev.dur && n.dur) ev.dur = n.dur; }
+      else { ev = { p: base + n.p, e: n.e, n: [n], dur: n.dur || null }; ev.e = n.e; ev.p0 = n.p; cols.push(ev); }
     }
     base += W + 4;
   }
   if (!cols.length) return { error: "Encontré los renglones de la tab pero ningún número de traste." };
 
-  // Ticks: la separación más común entre notas vale una corchea.
+  // Ticks: si hay línea de ritmo, usa sus duraciones; si no, la separación más común vale una corchea.
   const gaps = []; for (let i = 1; i < cols.length; i++) { const g = cols[i].p - cols[i - 1].p; if (g > 0 && g < 12) gaps.push(g); }
   gaps.sort((a, b) => a - b);
   const unit = gaps.length ? gaps[gaps.length >> 1] : 2, tpc = (Q / 2) / unit;
@@ -122,10 +196,23 @@ export function parseTextTab(text, { titulo = "", artista = "" } = {}) {
   const compases = []; const barOf = col => { let k = 0; while (k + 1 < bars.length && bars[k + 1] <= col) k++; return k; };
   bars.forEach((c, k) => compases.push({ s: Math.round(c * tpc), n: 4, d: 4 }));
   secAt.forEach(([c, name]) => { const k = barOf(c); if (compases[k] && !compases[k].sec) compases[k].sec = name; });
+  const hasExplicit = cols.some(e => e.dur != null);
+  let runT = Math.round(cols[0].p * tpc);
   const ev = cols.map((e, i) => {
-    const nx = cols[i + 1], d = nx ? Math.max(Q / 8, Math.min(Q * 2, (nx.p - e.p) * tpc)) : Q;
-    return { c: barOf(e.p), t: Math.round(e.p * tpc), d: Math.round(d), n: e.n.map(x => [x.s, x.f, afin[x.s] + x.f, x.fl]) };
+    const nx = cols[i + 1];
+    const d = e.dur ?? (nx ? Math.max(Q / 8, Math.min(Q * 4, (nx.p - e.p) * tpc)) : Q);
+    const t = hasExplicit ? runT : Math.round(e.p * tpc);
+    if (hasExplicit) runT += d;
+    return { c: barOf(e.p), t, d: Math.round(d), n: e.n.map(x => [x.s, x.f, afin[x.s] + x.f, x.fl]) };
   });
+  if (hasExplicit) {
+    // Recalcula el inicio (s) de cada compás con base en las duraciones reales
+    compases.forEach((c, k) => {
+      const first = ev.find(e => e.c === k);
+      if (first) c.s = first.t;
+      else if (k > 0) c.s = compases[k - 1].s + Q * 4;
+    });
+  }
   // quita compases vacíos al final y renumera
   const used = [...new Set(ev.map(e => e.c))].sort((a, b) => a - b), map = new Map(used.map((c, k) => [c, k]));
   const comp2 = used.map(c => compases[c]);
@@ -133,7 +220,7 @@ export function parseTextTab(text, { titulo = "", artista = "" } = {}) {
   return {
     tab: {
       fuente: "texto", titulo: titulo || "Tab sin título", artista, pista: strings === 4 ? "Bajo" : "Guitarra",
-      afin, cuerdas: strings, tempo: null, compases: comp2, ev, notas: ev.reduce((a, e) => a + e.n.length, 0),
+      afin, cuerdas: strings, ...(meta.capo ? { capo: meta.capo } : {}), tempo: meta.tempo, compases: comp2, ev, notas: ev.reduce((a, e) => a + e.n.length, 0),
     },
   };
 }

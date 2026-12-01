@@ -1,5 +1,6 @@
 import { data, save, logSession, bestFor, toast, esc, $, setRoutineRunning } from "../store.js";
 import { currentLevel, levelProgress, nextGoal, buildRoutine, LEVELS, EXTRA_GOALS } from "../plan.js";
+import { tabForSong } from "../tabs/biblioteca.js";
 import { diagram } from "../chords.js";
 import { chime, ctx, keepAwake } from "../audio.js";
 
@@ -78,8 +79,8 @@ function render() {
     ${R.finished ? "" : `
     <div class="bar"><div id="hBar" style="width:${100 * (1 - R.left / (b.min * 60))}%"></div></div>
     <div class="player">
-      ${b.song ? `<div class="song"><div class="label">Canción del día</div><h3>${esc(b.song.titulo)}</h3><span class="muted">${esc(b.song.artista)}${b.song.anio ? ` · ${b.song.anio}` : ""}${b.song.bpmMeta ? ` · original ≈ ${b.song.bpmMeta} BPM` : ""}</span><p>${esc(b.song.tip || b.song.notas || "Tócala junto a la grabación. Si una parte cuesta, aíslala y repítela lento.")}</p>
-        <div class="row"><a class="btn small" href="https://www.songsterr.com/?pattern=${encodeURIComponent(b.song.titulo + " " + b.song.artista)}" target="_blank" rel="noopener">Ver tablatura</a>${seqFor(b.song) ? `<button class="btn small primary" id="hSeq">Practicar sus acordes</button>` : ""}${b.song.rasgueo ? `<button class="btn small" id="hStrum">Su rasgueo</button>` : ""}</div></div>` : `<p>${esc(b.tip)}</p>`}
+      ${b.song ? `<div class="song"><div class="label">Canción del día</div><h3>${esc(b.song.titulo)}</h3><span class="muted">${esc(b.song.artista)}${b.song.anio ? ` · ${b.song.anio}` : ""}${b.song.bpmMeta ? ` · original ≈ ${b.song.bpmMeta} BPM` : ""}${b.song.capo > 0 ? ` · capo ${b.song.capo}` : b.song.capo < 0 ? " · ½ tono abajo" : ""}</span><p>${esc(b.song.tip || b.song.notas || "Tócala junto a la grabación. Si una parte cuesta, aíslala y repítela lento.")}</p>
+        <div class="row">${tabForSong(b.song.titulo) ? `<button class="btn small primary" id="hTab">Practicar su tab</button>` : ""}${seqFor(b.song) ? `<button class="btn small ${tabForSong(b.song.titulo) ? "" : "primary"}" id="hSeq">Practicar sus acordes</button>` : ""}${b.song.rasgueo ? `<button class="btn small" id="hStrum">Su rasgueo</button>` : ""}<a class="btn small" href="https://www.songsterr.com/?pattern=${encodeURIComponent(b.song.titulo + " " + b.song.artista)}" target="_blank" rel="noopener">Songsterr</a></div></div>` : `<p>${esc(b.tip)}</p>`}
       ${b.chords ? `<div class="chords">${b.chords.map(c => diagram(c)).join("")}</div>` : ""}
       ${b.tool ? `<button class="btn small" id="hTool" style="align-self:flex-start">${{ cambios: "Abrir reto de cambios", metro: "Abrir metrónomo", jam: "Abrir Jam", rasgueo: "Abrir entrenador de rasgueo", tabs: "Abrir la tab en ese compás" }[b.tool]}</button>` : ""}
     </div>`}
@@ -133,6 +134,7 @@ function render() {
 function bind() {
   $("#hViewPlan", root).onclick = () => goTo("progreso", { focus: "camino" });
   const b = R.blocks[R.i];
+  $("#hTab", root)?.addEventListener("click", () => { const tb = tabForSong(b.song.titulo); if (tb) goTo("practicar", { tab: "tabs", tabId: tb.id }); });
   $("#hStrum", root)?.addEventListener("click", () => goTo("practicar", { tab: "rasgueo", pattern: b.song.rasgueo }));
   $("#hSeq", root)?.addEventListener("click", () => goTo("practicar", { tab: "secuencia", seq: seqFor(b.song).id }));
   $("#hTool", root)?.addEventListener("click", () => goTo("practicar", { tab: b.tool, pair: b.pair, mode: b.mode, pattern: b.pattern, tabId: b.tabId, tabPista: b.tabPista, tabSel: b.tabSel, tabMode: b.tabMode }));

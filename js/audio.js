@@ -27,7 +27,38 @@ export function chime() { const t = now(); beep(660, .16, t + .01, .3, "triangle
 
 /* ---- Guitarra sintetizada ---- */
 const ksCache = new Map();
+const distCache = new Map();
 const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
+function distortionCurve(amount = 6) {
+  if (distCache.has(amount)) return distCache.get(amount);
+  const n = 256, c = new Float32Array(n), norm = Math.tanh(amount) || 1;
+  for (let i = 0; i < n; i++) { const x = (i * 2) / n - 1; c[i] = Math.tanh(x * amount) / norm; }
+  distCache.set(amount, c);
+  return c;
+}
+function makeToneChain(a, tone, pm, harm, out) {
+  let head = out, tail = out;
+  const link = node => { tail.connect(node); tail = node; };
+  if (harm) {
+    const hp = a.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 650;
+    head = hp; tail = hp;
+  } else if (tone === "crunch" || tone === "limpia") {
+    const hp = a.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 90;
+    head = hp; tail = hp;
+  } else {
+    const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = pm ? 780 : 3800;
+    return { head: lp, tail: lp };
+  }
+  if (tone === "crunch") {
+    const ws = a.createWaveShaper(); ws.curve = distortionCurve(5.5); ws.oversample = "2x";
+    const gain = a.createGain(); gain.gain.value = .62;
+    link(ws); link(gain);
+  }
+  const lp = a.createBiquadFilter(); lp.type = "lowpass";
+  lp.frequency.value = pm ? (tone === "crunch" ? 1100 : 850) : tone === "crunch" ? 2500 : tone === "limpia" ? 5200 : 3800;
+  link(lp);
+  return { head, tail };
+}
 function ksBuffer(midi) {
   if (ksCache.has(midi)) return ksCache.get(midi);
   const a = ctx(), sr = a.sampleRate, len = Math.floor(sr * 2.6), buf = a.createBuffer(1, len, sr), y = buf.getChannelData(0);
@@ -40,18 +71,31 @@ function ksBuffer(midi) {
   if (peak > 0) for (let i = 0; i < len; i++) y[i] /= peak;
   ksCache.set(midi, buf); return buf;
 }
-export function pluck(midi, when, vol = .35, dur = 2.4) {
+export function pluck(midi, when, vol = .35, dur = 2.4, opts = {}) {
   const a = ctx(); if (!a) return; const t = when || a.currentTime;
+  const { tone = "acustica", pm = false, bend = 0, slideTo = null, harm = false } = opts || {};
+  const d = pm ? Math.min(dur, .22) : dur;
   const s = a.createBufferSource(); s.buffer = ksBuffer(midi);
-  const g = a.createGain(); g.gain.setValueAtTime(vol, t); g.gain.setTargetAtTime(0, t + dur * .8, .08);
-  const f = a.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 3800;
-  s.connect(f).connect(g).connect(master); s.start(t); s.stop(t + dur + .4);
+  if (bend > 0) {
+    s.playbackRate.setValueAtTime(1, t + Math.min(.03, d * .15));
+    s.playbackRate.linearRampToValueAtTime(Math.pow(2, bend / 12), t + Math.min(d * .55, .25));
+  } else if (slideTo != null && slideTo !== midi) {
+    s.playbackRate.setValueAtTime(1, t + Math.min(.04, d * .2));
+    s.playbackRate.linearRampToValueAtTime(Math.pow(2, (slideTo - midi) / 12), t + Math.min(d * .65, .22));
+  }
+  const g = a.createGain();
+  if (pm) { g.gain.setValueAtTime(vol * .95, t); g.gain.setTargetAtTime(0, t + .04, .035); }
+  else { g.gain.setValueAtTime(vol, t); g.gain.setTargetAtTime(0, t + d * .8, .08); }
+  const chain = makeToneChain(a, tone, pm, harm, g);
+  s.connect(chain.head);
+  if (chain.tail !== g) chain.tail.connect(g);
+  g.connect(master); s.start(t); s.stop(t + d + .4);
 }
 export const TUNING = [40, 45, 50, 55, 59, 64];
-export function strum(frets, when, { down = true, gap = .028, vol = .3, dur = 2.4 } = {}) {
+export function strum(frets, when, { down = true, gap = .028, vol = .3, dur = 2.4, shift = 0, tone = "acustica" } = {}) {
   const a = ctx(); if (!a) return; const t = when || a.currentTime;
-  const notes = [...frets].map((c, i) => c === "x" ? null : TUNING[i] + parseInt(c, 10)).filter(n => n !== null);
-  (down ? notes : notes.slice().reverse()).forEach((m, k) => pluck(m, t + k * gap, vol, dur));
+  const notes = [...frets].map((c, i) => c === "x" ? null : TUNING[i] + parseInt(c, 10) + shift).filter(n => n !== null);
+  (down ? notes : notes.slice().reverse()).forEach((m, k) => pluck(m, t + k * gap, vol, dur, { tone }));
 }
 
 /* ---- Batería y bajo ---- */
@@ -87,6 +131,74 @@ export function bass(midi, t, dur, vol = 1) {
   f.type = "lowpass"; f.frequency.setValueAtTime(900, t); f.frequency.exponentialRampToValueAtTime(260, t + dur); f.Q.value = 2;
   g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.32 * vol, t + .008); g.gain.setTargetAtTime(0, t + dur * .85, .03);
   o.connect(f).connect(g).connect(master); o.start(t); o.stop(t + dur + .2);
+}
+// Banda virtual (batería y bajo) para acompañar secuencias según el estilo del rasgueo
+export function playBandSlot(style, rootMidi, stepInBar, spb, when, slotDur, vol = .7) {
+  const a = ctx(); if (!a) return;
+  let b = rootMidi || 40;
+  while (b > 43) b -= 12;
+  while (b < 28) b += 12;
+  const fifth = b + 7 <= 45 ? b + 7 : b - 5;
+  const beat = Math.floor(stepInBar / spb) % 4, sub = stepInBar % spb;
+  const is8th = spb <= 2 || sub % 2 === 0;
+  if (style === "galope") {
+    if (sub === 0 || sub === 2 || sub === 3) {
+      if (beat === 0 || beat === 2) kick(when, (sub === 0 ? .85 : .55) * vol);
+      bass(b, when, slotDur * .85, (sub === 0 ? .7 : .5) * vol);
+    }
+    if ((beat === 1 || beat === 3) && sub === 0) snare(when, .75 * vol);
+    if (is8th) hat(when, .38 * vol);
+    return;
+  }
+  if (style === "shuffle") {
+    if ((beat === 0 || beat === 2) && sub === 0) kick(when, .8 * vol);
+    if ((beat === 1 || beat === 3) && sub === 0) snare(when, .68 * vol);
+    if (sub === 0 || sub === 2) hat(when, (sub === 0 ? .45 : .3) * vol);
+    if (sub === 0) bass(beat === 2 ? fifth : b, when, slotDur * 1.8, .65 * vol);
+    else if (sub === 2) bass(b, when, slotDur * .9, .45 * vol);
+    return;
+  }
+  if (style === "country" || style === "boomchicka") {
+    if ((beat === 0 || beat === 2) && sub === 0) { kick(when, .75 * vol); bass(beat === 0 ? b : fifth, when, slotDur * spb * .9, .75 * vol); }
+    if ((beat === 1 || beat === 3) && sub === 0) snare(when, .5 * vol);
+    if (sub === 0) hat(when, .35 * vol);
+    return;
+  }
+  if (style === "reggae" || style === "ska") {
+    if (beat === 2 && sub === 0) { kick(when, .85 * vol); snare(when, .45 * vol); }
+    else if (beat === 0 && sub === 0) kick(when, .45 * vol);
+    if (is8th) hat(when, (sub === 0 ? .35 : .25) * vol);
+    if ((beat === 0 || beat === 2) && sub === 0) bass(b, when, slotDur * spb * 1.2, .75 * vol);
+    return;
+  }
+  if (style === "funk1" || style === "funk2" || style === "funk3") {
+    if (((beat === 0 || beat === 2) && sub === 0) || (spb === 4 && beat === 1 && sub === 3)) kick(when, .8 * vol);
+    if ((beat === 1 || beat === 3) && sub === 0) snare(when, .7 * vol);
+    hat(when, (sub === 0 ? .42 : .24) * vol, beat === 3 && sub === spb - 1);
+    if ((beat === 0 || beat === 2) && sub === 0) bass(b, when, slotDur * 1.3, .7 * vol);
+    else if (spb === 4 && beat === 1 && sub === 2) bass(b + 12, when, slotDur * .9, .55 * vol);
+    return;
+  }
+  if (style === "balada") {
+    if ((beat === 0 || beat === 2) && sub === 0) kick(when, .65 * vol);
+    if ((beat === 1 || beat === 3) && sub === 0) snare(when, .42 * vol);
+    if (is8th) hat(when, .28 * vol);
+    if (beat === 0 && sub === 0) bass(b, when, slotDur * spb * 1.9, .65 * vol);
+    else if (beat === 2 && sub === 0) bass(b, when, slotDur * spb * 1.8, .55 * vol);
+    return;
+  }
+  if (style === "rock8" || style === "rapido") {
+    if ((beat === 0 && sub === 0) || (beat === 2 && (sub === 0 || (style === "rock8" && spb === 2 && sub === 1)))) kick(when, .85 * vol);
+    if ((beat === 1 || beat === 3) && sub === 0) snare(when, .75 * vol);
+    if (is8th) hat(when, .42 * vol);
+    if (is8th) bass(b, when, slotDur * (spb === 2 ? .9 : 1.7), (sub === 0 ? .68 : .52) * vol);
+    return;
+  }
+  // pop / negras / predeterminado
+  if ((beat === 0 || beat === 2) && sub === 0) kick(when, .75 * vol);
+  if ((beat === 1 || beat === 3) && sub === 0) snare(when, .62 * vol);
+  if (is8th) hat(when, .34 * vol);
+  if ((beat === 0 || beat === 2) && sub === 0) bass(b, when, slotDur * spb * 1.6, .65 * vol);
 }
 
 /* ---- Pantalla encendida mientras practicas ---- */

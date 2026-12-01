@@ -338,9 +338,11 @@ kbd{font-family:var(--mono);font-size:.75rem;padding:1px 6px;border:1px solid va
 .dstage .nextbox .chord b{display:none}
 .dstage .meta{display:flex;flex-direction:column;gap:6px;min-width:0}
 .dstage .stage-chord svg line,.dstage .stage-chord svg rect{stroke:currentColor}
-.deck-ctl{display:flex;gap:10px 16px;align-items:center;flex-wrap:wrap}
+.deck-ctl{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap}
 .deck-ctl .switch{font-size:.92rem}
-.deck-ctl .btn.primary{margin-left:auto;min-width:200px}
+.deck-ctl .btn.primary{margin-left:auto;min-width:185px}
+.deck-ctl select#sqCapo{min-height:36px;padding:5px 10px;font-size:.88rem;width:auto}
+.prog-chords .sec-tag{align-self:center;font-family:var(--body,Barlow,sans-serif);font-size:.72rem;font-style:normal;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:3px 7px;border-radius:6px;background:rgba(242,163,58,.14);color:var(--accent);border:1px solid rgba(242,163,58,.32)}
 .chip-toggle{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid var(--line);border-radius:99px;font-size:.88rem;font-weight:600;cursor:pointer;background:var(--panel)}
 .chip-toggle input{width:16px;height:16px;accent-color:var(--accent)}
 @media (max-width:640px){
@@ -623,6 +625,10 @@ select optgroup{font-weight:700;color:var(--muted)}
 .tbfret svg{max-width:100%;height:auto}
 .tbtune select{min-height:40px;padding:6px 10px;font-size:.9rem;max-width:300px}
 .tblist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.tbsearch{display:flex;flex-direction:column;gap:8px;margin:2px 0 4px}
+.tbsearch input{min-height:38px;padding:6px 10px;font-size:.92rem}
+.tbsearch .seg button{padding:6px 8px;font-size:.82rem}
+#tbRiffsList{max-height:350px;overflow-y:auto;padding-right:2px}
 .tblist li{display:flex;gap:6px;align-items:stretch}
 .tbitem{all:unset;box-sizing:border-box;cursor:pointer;flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;padding:9px 12px;border:1px solid var(--line);border-radius:11px;background:var(--panel2)}
 .tbitem b{font-family:var(--display);font-size:1.15rem;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

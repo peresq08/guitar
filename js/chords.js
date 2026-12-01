@@ -16,6 +16,7 @@ export const CHORDS = {
   "Em7": { f: "022033", d: "-12-34", g: "Menores" },
   "Am7": { f: "x02010", d: "--2-1-", g: "Menores" },
   "Dm7": { f: "xx0211", d: "---211", g: "Menores" },
+  "Bm7": { f: "x24232", d: "-13121", g: "Menores" },
   "F#m7": { f: "242222", d: "131111", g: "Menores" },
   // Séptimas mayores: el sonido suave de los 70
   "Cmaj7": { f: "x32000", d: "-32---", g: "Séptimas y sus" },
@@ -30,8 +31,15 @@ export const CHORDS = {
   "C7":  { f: "x32310", d: "-3241-", g: "Séptimas y sus" },
   "B7":  { f: "x21202", d: "-213-4", g: "Séptimas y sus" },
   "Asus2": { f: "x02200", d: "--12--", g: "Séptimas y sus" },
+  "Asus4": { f: "x02230", d: "--123-", g: "Séptimas y sus" },
+  "A7sus4": { f: "x02030", d: "--1-2-", g: "Séptimas y sus" },
   "Dsus2": { f: "xx0230", d: "---13-", g: "Séptimas y sus" },
   "Dsus4": { f: "xx0233", d: "---134", g: "Séptimas y sus" },
+  // Inversiones (bajo alterno)
+  "D/F#": { f: "200232", d: "1--243", g: "Inversiones" },
+  "G/B":  { f: "x20033", d: "-1--34", g: "Inversiones" },
+  "C/G":  { f: "332010", d: "342-1-", g: "Inversiones" },
+  "Am/G": { f: "302210", d: "4-231-", g: "Inversiones" },
   // Power chords
   "E5":  { f: "022xxx", d: "-12---", g: "Power chords" },
   "A5":  { f: "x022xx", d: "--12--", g: "Power chords" },
@@ -44,6 +52,7 @@ export const CHORDS = {
   "F5":  { f: "133xxx", d: "134---", g: "Power chords" },
   "Ab5": { f: "466xxx", d: "134---", g: "Power chords" },
   "C#5": { f: "x466xx", d: "-134--", g: "Power chords" },
+  "Eb5": { f: "x688xx", d: "-134--", g: "Power chords" },
   // Cejilla
   "F":   { f: "133211", d: "134211", g: "Cejilla" },
   "Fm":  { f: "133111", d: "134111", g: "Cejilla" },
@@ -54,10 +63,13 @@ export const CHORDS = {
   "Cm":  { f: "x35543", d: "-13421", g: "Cejilla" },
   "F#m": { f: "244222", d: "134111", g: "Cejilla" },
   "F#":  { f: "244322", d: "134211", g: "Cejilla" },
+  "F#7": { f: "242322", d: "131211", g: "Cejilla" },
   "C#m": { f: "x46654", d: "-13421", g: "Cejilla" },
   "G#m": { f: "466444", d: "134111", g: "Cejilla" },
+  "Ab":  { f: "466544", d: "134211", g: "Cejilla" },
+  "Eb":  { f: "x68886", d: "-13331", g: "Cejilla" },
 };
-export const GROUPS = ["Mayores", "Menores", "Séptimas y sus", "Power chords", "Cejilla"];
+export const GROUPS = ["Mayores", "Menores", "Séptimas y sus", "Inversiones", "Power chords", "Cejilla"];
 
 export function diagram(name, { large = false, button = false } = {}) {
   const c = CHORDS[name]; if (!c) return "";
@@ -97,6 +109,15 @@ export const NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#"
 export const NOTES_ES = ["Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si"];
 export const STD = [40, 45, 50, 55, 59, 64];
 export const STRING_NAMES = ["E", "A", "D", "G", "B", "e"];
+export function chordRootMidi(name) {
+  const c = CHORDS[name]; if (!c) return 40;
+  const i = [...c.f].findIndex(ch => ch !== "x");
+  if (i < 0) return 40;
+  let m = STD[i] + +c.f[i] - 12;
+  while (m < 28) m += 12;
+  while (m > 43) m -= 12;
+  return m;
+}
 
 // Pentatónica menor (caja 1) o escala completa en el diapasón
 export function fretboard({ root = 4, intervals = [0, 3, 5, 7, 10], from = 0, to = 12, highlight = null, played = null, playedCls = "" } = {}) {

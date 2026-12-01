@@ -5,6 +5,7 @@
 import { data, save, tabs, saveTabs, toast, esc, practiceStart, practiceEnd, $ } from "../store.js";
 import * as A from "../audio.js";
 import { parseTextTab, stdTuning } from "../tabs/texto.js";
+import { builtinTabs, builtinRiffs, builtinExercises } from "../tabs/biblioteca.js";
 import { loadAlphaTab, readScore, listTracks, guessTrack, trackToTab, tuningLabel, tracksForBacking, fixTabTexts, fixText } from "../tabs/gp.js";
 import { TabStaff, fretMini, noteName, pcName, stringName, renderFullTab } from "../ui/tabstaff.js";
 import { findShapes, shapeHint } from "../tabs/formas.js";
@@ -12,62 +13,9 @@ import { savePistas, loadPista, deletePistas } from "../tabs/pistas.js";
 import { Feedback, swapText } from "../ui/highway.js";
 import { openMicSettings, sheet, close as closeSheet, warnGuideEcho } from "../ui/calib.js";
 
-/* ---------- Ejercicios incluidos (material de práctica general, escrito para Riff) ---------- */
-const EJERCICIOS = [
-  { id: "ej-penta", titulo: "Pentatónica de La menor", artista: "Ejercicio · posición 1", texto: `
-[Subiendo]
-e|-----------------------5-8-|
-B|-------------------5-8-----|
-G|---------------5-7---------|
-D|-----------5-7-------------|
-A|-------5-7-----------------|
-E|---5-8---------------------|
-[Bajando]
-e|-8-5-----------------------|
-B|-----8-5-------------------|
-G|---------7-5---------------|
-D|-------------7-5-----------|
-A|-----------------7-5-------|
-E|---------------------8-5---|` },
-  { id: "ej-arpegios", titulo: "Arpegios G, C, D y Em", artista: "Ejercicio · acordes abiertos", texto: `
-[Arpegios]
-e|-----------3-------|-----------0-------|---------2-------|-----------0-------|
-B|---------0---0-----|---------1---1-----|-------3---3-----|---------0---0-----|
-G|-------0-------0---|-------0-------0---|-----2-------2---|-------0-------0---|
-D|-----0-----------0-|-----2-----------2-|---0-----------0-|-----2-----------2-|
-A|-------------------|---3---------------|-----------------|-------------------|
-E|---3---------------|-------------------|-----------------|---0---------------|` },
-  { id: "ej-riff-e", titulo: "Riff de rock en Mi", artista: "Ejercicio · cuerdas graves", texto: `
-[Riff]
-e|-----------------|-----------------|
-B|-----------------|-----------------|
-G|-----------------|-----------------|
-D|-----------------|---------2-0-----|
-A|-------0-2-3-----|-0-2-3-------2-0-|
-E|-0-0-3---------0-|-----------------|` },
-  { id: "ej-legato", titulo: "Ligados en La menor", artista: "Ejercicio · hammer-on y pull-off", texto: `
-[Hammer-on]
-e|-----------------------5h8-|
-B|-------------------5h8-----|
-G|---------------5h7---------|
-D|-----------5h7-------------|
-A|-------5h7-----------------|
-E|---5h8---------------------|
-[Pull-off]
-e|-8p5-----------------------|
-B|-----8p5-------------------|
-G|---------7p5---------------|
-D|-------------7p5-----------|
-A|-----------------7p5-------|
-E|---------------------8p5---|` },
-];
-let builtins = null;
-function builtinTabs() {
-  if (!builtins) builtins = EJERCICIOS.map(x => Object.assign(parseTextTab(x.texto, { titulo: x.titulo, artista: x.artista }).tab, { id: x.id, ejercicio: true, tempo: 70 }));
-  return builtins;
-}
 const allTabs = () => [...tabs, ...builtinTabs()];
 const curTab = () => allTabs().find(t => t.id === data.ajustes.tabId) || allTabs()[0];
+const tabTone = t => data.ajustes.tabTone || t.tone || "acustica";
 // Progreso por pista: la pista con la que importaste usa el id de la tab; las demás, "id#pista"
 const progKey = t => t.pistaIdx != null && t.pistaIdx !== t.pistaOrig ? `${t.id}#${t.pistaIdx}` : t.id;
 const prog = t => { data.tabsProg = data.tabsProg || {}; const k = progKey(t); return (data.tabsProg[k] = data.tabsProg[k] || {}); };
@@ -177,7 +125,7 @@ export function mountTabs(container) {
   $("#tbListen", el).onclick = () => PL.run ? stopListen() : listen();
   $("#tbStart", el).onclick = () => L.run ? learnStop() : T.run ? tempoStopManual() : modeOf(curTab()) === "tempo" ? tempoStart() : learnStart();
   $("#tbSkip", el).onclick = () => { if (L.run) advance(!L.mic); };
-  $("#tbNow", el).onclick = () => { const t = curTab(); if (t && !T.run) playEvent(t, t.ev[cursor()], A.ctx() && A.now() + .02); };
+  $("#tbNow", el).onclick = () => { const t = curTab(), i = cursor(); if (t && !T.run) playEvent(t, t.ev[i], A.ctx() && A.now() + .02, t.ev[i + 1]); };
   $("#tbCal", el).onclick = openSettings;
   $("#tbHome", el).onclick = goStart;
   $("#tbFull", el).onclick = openFull;
@@ -225,8 +173,9 @@ function render() {
   const t = curTab();
   const pick = $("#tbPick", el);
   const mine = tabs.map(x => `<option value="${esc(x.id)}">${esc(x.titulo)}${x.pista && x.fuente === "gp" ? " · " + esc(x.pista) : ""}</option>`).join("");
-  const ej = builtinTabs().map(x => `<option value="${esc(x.id)}">${esc(x.titulo)}</option>`).join("");
-  pick.innerHTML = (mine ? `<optgroup label="Tus tabs">${mine}</optgroup>` : "") + `<optgroup label="Ejercicios">${ej}</optgroup>`;
+  const rf = builtinRiffs().map(x => `<option value="${esc(x.id)}">${esc(x.titulo)} · ${esc(x.artista)}</option>`).join("");
+  const ej = builtinExercises().map(x => `<option value="${esc(x.id)}">${esc(x.titulo)}</option>`).join("");
+  pick.innerHTML = (mine ? `<optgroup label="Tus tabs">${mine}</optgroup>` : "") + `<optgroup label="Riffs y canciones">${rf}</optgroup><optgroup label="Ejercicios">${ej}</optgroup>`;
   pick.value = t.id;
   $("#tbMic", el).checked = data.ajustes.tabMic !== false;
   $("#tbLoop", el).checked = !!data.ajustes.tabLoop;
@@ -322,19 +271,56 @@ function renderProgIdle() {
 }
 
 /* ---------- Biblioteca ---------- */
+let libSearch = "", libDif = "todas";
 function renderLib() {
   const box = $("#tbLib", el), t = curTab();
   const row = x => {
     const notas = x.notas ?? x.ev.reduce((a, e) => a + e.n.length, 0);
-    return `<li class="${x.id === t.id ? "on" : ""}"><button class="tbitem" data-open="${esc(x.id)}"><b>${esc(x.titulo)}</b><small>${esc([x.artista, x.fuente === "gp" ? x.pista : null, `${x.compases.length} compases`, `${notas} notas`].filter(Boolean).join(" · "))}</small></button><button class="icon-btn tbprev" data-prev="${esc(x.id)}" aria-label="Vista previa de ${esc(x.titulo)}" title="Vista previa: escúchala completa a velocidad original">▶</button>${x.ejercicio ? "" : `<button class="icon-btn" data-del="${esc(x.id)}" aria-label="Borrar ${esc(x.titulo)}" title="Borrar">✕</button>`}</li>`;
+    const dif = x.nivel ? (x.nivel <= 2 ? "Fácil" : x.nivel === 3 ? "Media" : "Avanzada") : null;
+    return `<li class="${x.id === t.id ? "on" : ""}"><button class="tbitem" data-open="${esc(x.id)}"><b>${esc(x.titulo)}</b><small>${esc([x.artista, x.fuente === "gp" ? x.pista : null, dif, `${x.compases.length} compases`, `${notas} notas`].filter(Boolean).join(" · "))}</small></button><button class="icon-btn tbprev" data-prev="${esc(x.id)}" aria-label="Vista previa de ${esc(x.titulo)}" title="Vista previa: escúchala completa a velocidad original">▶</button>${x.ejercicio || x.integrada ? "" : `<button class="icon-btn" data-del="${esc(x.id)}" aria-label="Borrar ${esc(x.titulo)}" title="Borrar">✕</button>`}</li>`;
+  };
+  const filteredRiffs = () => {
+    const q = libSearch.trim().toLowerCase();
+    return builtinRiffs().filter(x => {
+      if (libDif === "facil" && (x.nivel || 2) > 2) return false;
+      if (libDif === "media" && (x.nivel || 2) !== 3) return false;
+      if (libDif === "avanzada" && (x.nivel || 2) < 4) return false;
+      return !q || `${x.titulo} ${x.artista}`.toLowerCase().includes(q);
+    });
   };
   box.innerHTML = `<h3>Tus tabs</h3>
-    ${tabs.length ? `<ul class="tblist">${tabs.map(row).join("")}</ul>` : `<p class="note">Todavía no importas ninguna. Mientras, practica con los ejercicios de abajo.</p>`}
-    <div class="label" style="margin-top:6px">Ejercicios</div>
-    <ul class="tblist">${builtinTabs().map(row).join("")}</ul>`;
-  box.querySelectorAll("[data-open]").forEach(b => b.onclick = () => showTab(b.dataset.open));
-  box.querySelectorAll("[data-prev]").forEach(b => b.onclick = () => previewTab(b.dataset.prev));
-  paintPreview();
+    ${tabs.length ? `<ul class="tblist">${tabs.map(row).join("")}</ul>` : `<p class="note">Todavía no importas ninguna. Practica con los riffs de canciones o los ejercicios de abajo.</p>`}
+    <div class="row between" style="margin-top:8px"><div class="label">Riffs y canciones (${builtinRiffs().length})</div></div>
+    <div class="tbsearch">
+      <input type="search" id="tbSearch" placeholder="Buscar riff o artista…" value="${esc(libSearch)}" aria-label="Buscar riff o artista">
+      <div class="seg" role="radiogroup" aria-label="Dificultad de riffs" id="tbDif">
+        ${[["todas", "Todas"], ["facil", "Fácil"], ["media", "Media"], ["avanzada", "Avanz."]].map(([k, l]) => `<button role="radio" data-dif="${k}" aria-checked="${libDif === k}">${l}</button>`).join("")}
+      </div>
+    </div>
+    <ul class="tblist" id="tbRiffsList">${filteredRiffs().map(row).join("") || `<li class="note" style="padding:8px">Sin coincidencias.</li>`}</ul>
+    <details style="margin-top:8px" ${t.ejercicio ? "open" : ""}>
+      <summary class="label" style="cursor:pointer">Ejercicios (${builtinExercises().length})</summary>
+      <ul class="tblist" style="margin-top:6px">${builtinExercises().map(row).join("")}</ul>
+    </details>`;
+  const bindRows = scope => {
+    scope.querySelectorAll("[data-open]").forEach(b => b.onclick = () => showTab(b.dataset.open));
+    scope.querySelectorAll("[data-prev]").forEach(b => b.onclick = () => previewTab(b.dataset.prev));
+    paintPreview();
+  };
+  bindRows(box);
+  $("#tbSearch", box).oninput = e => {
+    libSearch = e.target.value;
+    const ul = $("#tbRiffsList", box);
+    ul.innerHTML = filteredRiffs().map(row).join("") || `<li class="note" style="padding:8px">Sin coincidencias.</li>`;
+    bindRows(ul);
+  };
+  box.querySelectorAll("[data-dif]").forEach(b => b.onclick = () => {
+    libDif = b.dataset.dif;
+    box.querySelectorAll("[data-dif]").forEach(x => x.setAttribute("aria-checked", x === b));
+    const ul = $("#tbRiffsList", box);
+    ul.innerHTML = filteredRiffs().map(row).join("") || `<li class="note" style="padding:8px">Sin coincidencias.</li>`;
+    bindRows(ul);
+  });
   box.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
     if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "¿Borrar?"; b.classList.add("danger"); setTimeout(() => { if (b.isConnected) { b.dataset.sure = ""; b.textContent = "✕"; b.classList.remove("danger"); } }, 3000); return; }
     stopAll();
@@ -565,10 +551,21 @@ function secPerTick(t, e, speed) {
   for (let k = 0; k <= e.c; k++) if (t.compases[k]?.bpm) bpm = t.compases[k].bpm;
   return 60 / (bpm * speed * 960);
 }
-function playEvent(t, e, when) {
+function playEvent(t, e, when, nextEv = null) {
   if (!e || !A.ctx()) return;
   const dur = Math.min(2.2, Math.max(.35, e.d * secPerTick(t, e, PL.run ? PL.speed : velOf(t)) + .25));
-  e.n.forEach((n, k) => { if (n[3].includes("x")) A.chuck(when + k * .012, .3); else A.pluck(target(t, n), when + k * .018, .32, dur); });
+  const tone = tabTone(t);
+  e.n.forEach((n, k) => {
+    if (n[3].includes("x")) { A.chuck(when + k * .012, .35); return; }
+    const nn = n[3].includes("/") && nextEv ? nextEv.n.find(m => m[0] === n[0]) : null;
+    A.pluck(target(t, n), when + k * .018, .32, dur, {
+      tone,
+      pm: n[3].includes("m"),
+      bend: n[3].includes("b") ? 2 : 0,
+      harm: n[3].includes("*"),
+      slideTo: nn ? target(t, nn) : null,
+    });
+  });
 }
 // preview: toda la canción desde el principio, a la velocidad original y con el acompañamiento, sin repetir
 function listen(preview = false) {
@@ -588,7 +585,7 @@ function listen(preview = false) {
     const now = A.now(), horizon = now + .2, n = PL.r.to - PL.r.from + 1;
     while (PL.j < n && PL.t0 + PL.tl.times[PL.j] < horizon) {
       const i = PL.r.from + PL.j, at = PL.t0 + PL.tl.times[PL.j];
-      playEvent(t, t.ev[i], at); PL.q.push({ at, i }); PL.j++;
+      playEvent(t, t.ev[i], at, t.ev[i + 1]); PL.q.push({ at, i }); PL.j++;
     }
     while (PL.bi < PL.bk.length && PL.t0 + PL.bk[PL.bi].s < horizon) { playBacking(PL.bk[PL.bi], PL.t0 + PL.bk[PL.bi].s, t); PL.bi++; }
     if (PL.j >= n && PL.bi >= PL.bk.length && now > PL.t0 + PL.tl.end) {
@@ -704,6 +701,9 @@ function openSettings() {
         <select id="tbTuneSel"><option value="tab">afinada como la tab (${esc(tl.short)})</option><option value="std">en afinación estándar</option></select></label>
       <span class="note">Los trastes son los mismos; la app ajusta qué notas espera escuchar y cómo suenan.</span>
       ${t.cuerdas === 6 ? `<button class="btn" id="tbTuneGo">Afinar así en el afinador</button>` : ""}</div>`}
+    <div class="ms-block"><b>Sonido de guitarra</b><span class="note">Para Escuchar y el Sonido guía.</span>
+      <label class="field">Tono
+        <select id="tbToneSel"><option value="">Automático según el riff</option><option value="acustica">Acústica</option><option value="limpia">Eléctrica limpia</option><option value="crunch">Rock (crunch)</option></select></label></div>
     <div class="ms-block"><b>Movimiento de la tab</b><span class="note">Al escuchar y al tocar con tempo.</span>
       <div class="seg" role="radiogroup" aria-label="Movimiento de la tab"><button role="radio" data-mov="nota">Nota por nota</button><button role="radio" data-mov="continuo">Continuo</button></div>
       <span class="note" id="tbMovNote"></span></div>
@@ -720,6 +720,8 @@ function openSettings() {
   };
   body.querySelectorAll("[data-mov]").forEach(b => b.onclick = () => { data.ajustes.tabMov = b.dataset.mov; save(); paintMov(); });
   paintMov();
+  const tt = $("#tbToneSel", body);
+  if (tt) { tt.value = data.ajustes.tabTone || ""; tt.onchange = () => { data.ajustes.tabTone = tt.value; save(); }; }
   const ck = $("#tbClick", body), au = $("#tbAuto", body);
   ck.checked = data.ajustes.tabClick !== false; au.checked = data.ajustes.tabAuto !== false;
   ck.onchange = () => { data.ajustes.tabClick = ck.checked; save(); }; au.onchange = () => { data.ajustes.tabAuto = au.checked; save(); };
@@ -838,7 +840,7 @@ function tempoTick() {
   const now = A.now(), t = curTab();
   // clic y sonido guía
   while (T.bi < T.beats.length && T.beats[T.bi].at < now + .15) { const b = T.beats[T.bi++]; if (data.ajustes.tabClick !== false) A.click(b.acc, b.at, .8); }
-  while (T.gi < T.ev.length && T.ev[T.gi].at < now + .15) { const x = T.ev[T.gi++]; if (data.ajustes.tabGuide) playEvent(t, t.ev[x.i], x.at); }
+  while (T.gi < T.ev.length && T.ev[T.gi].at < now + .15) { const x = T.ev[T.gi++]; if (data.ajustes.tabGuide) playEvent(t, t.ev[x.i], x.at, t.ev[x.i + 1]); }
   while (T.ki < T.bk.length && T.t0 + T.bk[T.ki].s < now + .15) { const x = T.bk[T.ki++]; playBacking(x, T.t0 + x.s, t); }
   if (!T.mic) { if (now > T.tEnd + .3) passDone(); return; }
   // análisis de lo que suena (el cuadro mira ~35 ms atrás, más la latencia del micrófono)

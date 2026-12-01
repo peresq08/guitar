@@ -231,16 +231,17 @@ function preview(p) {
 }
 
 /* ---------- Sonido y reproducción ---------- */
-export function playHit(c, frets, t, slot) {
+export function playHit(c, frets, t, slot, opts = {}) {
   if (c === "-") return;
   if (c === "x") { A.chuck(t, .45); return; }
+  const { shift = 0, tone = "acustica" } = opts || {};
   if (c === "b") {   // bajo: la cuerda más grave que suena en el acorde
     const i = [...frets].findIndex(f => f !== "x"); if (i < 0) return;
-    A.pluck(A.TUNING[i] + +frets[i], t, .42, Math.max(.4, Math.min(1.4, slot * 2.5))); return;
+    A.pluck(A.TUNING[i] + +frets[i] + shift, t, .42, Math.max(.4, Math.min(1.4, slot * 2.5)), { tone }); return;
   }
   const acc = c === "D" || c === "U", down = c === "d" || c === "D";
   const dur = Math.max(.25, Math.min(1.6, slot * 2.2));
-  A.strum(down ? frets : frets.slice(0, 6), t, { down, gap: down ? .011 : .009, vol: (down ? .22 : .15) * (acc ? 1.6 : 1), dur });
+  A.strum(down ? frets : frets.slice(0, 6), t, { down, gap: down ? .011 : .009, vol: (down ? .22 : .15) * (acc ? 1.6 : 1), dur, shift, tone });
 }
 async function toggle() {
   if (R.run) {
