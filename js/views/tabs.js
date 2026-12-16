@@ -5,7 +5,7 @@
 import { data, save, tabs, saveTabs, toast, esc, practiceStart, practiceEnd, $ } from "../store.js";
 import * as A from "../audio.js";
 import { parseTextTab, stdTuning } from "../tabs/texto.js";
-import { builtinTabs, builtinRiffs, builtinExercises } from "../tabs/biblioteca.js";
+import { builtinTabs, builtinRiffs, builtinExercises, TAB_STYLES } from "../tabs/biblioteca.js";
 import { loadAlphaTab, readScore, listTracks, guessTrack, trackToTab, tuningLabel, tracksForBacking, fixTabTexts, fixText } from "../tabs/gp.js";
 import { TabStaff, fretMini, noteName, pcName, stringName, renderFullTab } from "../ui/tabstaff.js";
 import { findShapes, shapeHint } from "../tabs/formas.js";
@@ -173,9 +173,12 @@ function render() {
   const t = curTab();
   const pick = $("#tbPick", el);
   const mine = tabs.map(x => `<option value="${esc(x.id)}">${esc(x.titulo)}${x.pista && x.fuente === "gp" ? " · " + esc(x.pista) : ""}</option>`).join("");
-  const rf = builtinRiffs().map(x => `<option value="${esc(x.id)}">${esc(x.titulo)} · ${esc(x.artista)}</option>`).join("");
+  const rfGroups = Object.entries(TAB_STYLES).filter(([k]) => k !== "todas").map(([k, label]) => {
+    const list = builtinRiffs().filter(x => (x.tipo || "rock") === k);
+    return list.length ? `<optgroup label="${esc(label)}">${list.map(x => `<option value="${esc(x.id)}">${esc(x.titulo)} · ${esc(x.artista)}</option>`).join("")}</optgroup>` : "";
+  }).join("");
   const ej = builtinExercises().map(x => `<option value="${esc(x.id)}">${esc(x.titulo)}</option>`).join("");
-  pick.innerHTML = (mine ? `<optgroup label="Tus tabs">${mine}</optgroup>` : "") + `<optgroup label="Riffs y canciones">${rf}</optgroup><optgroup label="Ejercicios">${ej}</optgroup>`;
+  pick.innerHTML = (mine ? `<optgroup label="Tus tabs">${mine}</optgroup>` : "") + rfGroups + `<optgroup label="Ejercicios">${ej}</optgroup>`;
   pick.value = t.id;
   $("#tbMic", el).checked = data.ajustes.tabMic !== false;
   $("#tbLoop", el).checked = !!data.ajustes.tabLoop;
@@ -271,9 +274,9 @@ function renderProgIdle() {
 }
 
 /* ---------- Biblioteca ---------- */
-let libSearch = "", libDif = "todas";
+let libSearch = "", libDif = "todas", libStyle = "todas";
 function renderLib() {
-  const box = $("#tbLib", el), t = curTab();
+  const box = $("#tbLib", el), t = curTab(), allRiffs = builtinRiffs();
   const row = x => {
     const notas = x.notas ?? x.ev.reduce((a, e) => a + e.n.length, 0);
     const dif = x.nivel ? (x.nivel <= 2 ? "Fácil" : x.nivel === 3 ? "Media" : "Avanzada") : null;
@@ -281,23 +284,27 @@ function renderLib() {
   };
   const filteredRiffs = () => {
     const q = libSearch.trim().toLowerCase();
-    return builtinRiffs().filter(x => {
+    return allRiffs.filter(x => {
+      if (libStyle !== "todas" && (x.tipo || "rock") !== libStyle) return false;
       if (libDif === "facil" && (x.nivel || 2) > 2) return false;
       if (libDif === "media" && (x.nivel || 2) !== 3) return false;
       if (libDif === "avanzada" && (x.nivel || 2) < 4) return false;
       return !q || `${x.titulo} ${x.artista}`.toLowerCase().includes(q);
     });
   };
+  const countOf = k => k === "todas" ? allRiffs.length : allRiffs.filter(x => (x.tipo || "rock") === k).length;
+  const curList = filteredRiffs();
   box.innerHTML = `<h3>Tus tabs</h3>
     ${tabs.length ? `<ul class="tblist">${tabs.map(row).join("")}</ul>` : `<p class="note">Todavía no importas ninguna. Practica con los riffs de canciones o los ejercicios de abajo.</p>`}
-    <div class="row between" style="margin-top:8px"><div class="label">Riffs y canciones (${builtinRiffs().length})</div></div>
+    <div class="row between" style="margin-top:8px"><div class="label" id="tbRiffCount">Riffs y canciones (${curList.length === allRiffs.length ? allRiffs.length : `${curList.length} de ${allRiffs.length}`})</div></div>
     <div class="tbsearch">
       <input type="search" id="tbSearch" placeholder="Buscar riff o artista…" value="${esc(libSearch)}" aria-label="Buscar riff o artista">
+      <select id="tbStyle" aria-label="Estilo de tab">${Object.entries(TAB_STYLES).map(([k, label]) => `<option value="${k}" ${libStyle === k ? "selected" : ""}>${esc(label)} (${countOf(k)})</option>`).join("")}</select>
       <div class="seg" role="radiogroup" aria-label="Dificultad de riffs" id="tbDif">
         ${[["todas", "Todas"], ["facil", "Fácil"], ["media", "Media"], ["avanzada", "Avanz."]].map(([k, l]) => `<button role="radio" data-dif="${k}" aria-checked="${libDif === k}">${l}</button>`).join("")}
       </div>
     </div>
-    <ul class="tblist" id="tbRiffsList">${filteredRiffs().map(row).join("") || `<li class="note" style="padding:8px">Sin coincidencias.</li>`}</ul>
+    <ul class="tblist" id="tbRiffsList">${curList.map(row).join("") || `<li class="note" style="padding:8px">Sin coincidencias.</li>`}</ul>
     <details style="margin-top:8px" ${t.ejercicio ? "open" : ""}>
       <summary class="label" style="cursor:pointer">Ejercicios (${builtinExercises().length})</summary>
       <ul class="tblist" style="margin-top:6px">${builtinExercises().map(row).join("")}</ul>
@@ -307,19 +314,20 @@ function renderLib() {
     scope.querySelectorAll("[data-prev]").forEach(b => b.onclick = () => previewTab(b.dataset.prev));
     paintPreview();
   };
-  bindRows(box);
-  $("#tbSearch", box).oninput = e => {
-    libSearch = e.target.value;
+  const updateList = () => {
+    const res = filteredRiffs();
+    $("#tbRiffCount", box).textContent = `Riffs y canciones (${res.length === allRiffs.length ? allRiffs.length : `${res.length} de ${allRiffs.length}`})`;
     const ul = $("#tbRiffsList", box);
-    ul.innerHTML = filteredRiffs().map(row).join("") || `<li class="note" style="padding:8px">Sin coincidencias.</li>`;
+    ul.innerHTML = res.map(row).join("") || `<li class="note" style="padding:8px">Sin coincidencias.</li>`;
     bindRows(ul);
   };
+  bindRows(box);
+  $("#tbSearch", box).oninput = e => { libSearch = e.target.value; updateList(); };
+  $("#tbStyle", box).onchange = e => { libStyle = e.target.value; updateList(); };
   box.querySelectorAll("[data-dif]").forEach(b => b.onclick = () => {
     libDif = b.dataset.dif;
     box.querySelectorAll("[data-dif]").forEach(x => x.setAttribute("aria-checked", x === b));
-    const ul = $("#tbRiffsList", box);
-    ul.innerHTML = filteredRiffs().map(row).join("") || `<li class="note" style="padding:8px">Sin coincidencias.</li>`;
-    bindRows(ul);
+    updateList();
   });
   box.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
     if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "¿Borrar?"; b.classList.add("danger"); setTimeout(() => { if (b.isConnected) { b.dataset.sure = ""; b.textContent = "✕"; b.classList.remove("danger"); } }, 3000); return; }

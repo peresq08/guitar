@@ -626,7 +626,7 @@ select optgroup{font-weight:700;color:var(--muted)}
 .tbtune select{min-height:40px;padding:6px 10px;font-size:.9rem;max-width:300px}
 .tblist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 .tbsearch{display:flex;flex-direction:column;gap:8px;margin:2px 0 4px}
-.tbsearch input{min-height:38px;padding:6px 10px;font-size:.92rem}
+.tbsearch input,.tbsearch select{min-height:38px;padding:6px 10px;font-size:.92rem}
 .tbsearch .seg button{padding:6px 8px;font-size:.82rem}
 #tbRiffsList{max-height:350px;overflow-y:auto;padding-right:2px}
 .tblist li{display:flex;gap:6px;align-items:stretch}
