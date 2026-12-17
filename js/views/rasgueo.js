@@ -38,7 +38,12 @@ const curP = () => all().find(p => p.id === data.ajustes.rasgueoId) || PATTERNS[
 const prog = id => store().prog[id] || { bpm: (all().find(p => p.id === id) || PATTERNS[1]).bpm, best: 0, hist: [] };
 const clampB = v => Math.max(40, Math.min(220, Math.round(v)));
 
-const R = { run: false, timer: null, next: 0, k: 0, t0: 0, bars: 0, hits: [], onsets: [], listen: false, bpm: 70, total: 0, chordAt: null, lastUi: -1, ramp: false };
+const R = { run: false, timer: null, next: 0, k: 0, t0: 0, bars: 0, hits: [], onsets: [], listen: false, bpm: 70, total: 0, chordAt: null, lastUi: -1, ramp: false, band: false };
+function chordRootMidi(name) {
+  const ch = CHORDS[name]; if (!ch) return 40;
+  for (let i = 0; i < 6; i++) if (ch.f[i] !== "x") return A.TUNING[i] + parseInt(ch.f[i], 10);
+  return 40;
+}
 
 /* ---------- Montaje ---------- */
 export function mountRasgueo(container) {
@@ -68,6 +73,7 @@ export function mountRasgueo(container) {
       <select id="rgChords" aria-label="Acordes" style="max-width:190px"></select>
       <select id="rgLen" aria-label="Duración"><option value="8">8 compases</option><option value="16">16 compases</option><option value="m1">1 minuto</option><option value="m2">2 minutos</option><option value="m3">3 minutos</option><option value="m5">5 minutos</option><option value="0">Sin fin</option></select>
       <label class="chip-toggle"><input type="checkbox" id="rgGuide" checked> Sonido guía</label>
+      <label class="chip-toggle" title="Batería y bajo acompañando según el estilo"><input type="checkbox" id="rgBand"> Banda</label>
       <label class="chip-toggle" id="rgRampRow"><input type="checkbox" id="rgRamp"> +2 BPM cada 4 compases</label>
       <label class="chip-toggle"><input type="checkbox" id="rgMic"> Calificar con micrófono</label>
       <button class="btn small ghost" id="rgCal">Micrófono</button>
@@ -97,6 +103,7 @@ export function mountRasgueo(container) {
   $("#rgLen", el).onchange = e => { data.ajustes.rasgueoLen = e.target.value; save(); $("#rgRampRow", el).hidden = e.target.value !== "0"; };
   el.querySelectorAll("[data-rd]").forEach(b => b.onclick = () => setBpm(R.bpm + +b.dataset.rd, true));
   $("#rgGuide", el).onchange = e => { data.ajustes.rasgueoGuia = e.target.checked; save(); };
+  $("#rgBand", el).onchange = e => { data.ajustes.rgBand = e.target.checked; save(); };
   $("#rgMic", el).onchange = e => { data.ajustes.rasgueoMic = e.target.checked; save(); };
   $("#rgStart", el).onclick = toggle;
   $("#rgCal", el).onclick = () => { if (!R.run) openMicSettings({ rhythm: true, title: "Micrófono y calibración", onDone: latState }); };
@@ -120,6 +127,7 @@ function render() {
   sel.value = cur; if (!sel.value) sel.value = "c:Em";
   $("#rgLen", el).value = data.ajustes.rasgueoLen || "8"; $("#rgRampRow", el).hidden = $("#rgLen", el).value !== "0";
   $("#rgGuide", el).checked = data.ajustes.rasgueoGuia !== false;
+  $("#rgBand", el).checked = !!data.ajustes.rgBand;
   $("#rgMic", el).checked = data.ajustes.rasgueoMic !== false;
   grid(-1); idle(); renderList(); renderHist(); renderEditor();
 }
@@ -263,7 +271,7 @@ async function toggle() {
   const p = curP(); R.pat = p; R.plan = chordPlan();
   // Duración: compases, o minutos convertidos a compases completos al tempo actual
   const lenV = $("#rgLen", el).value || "8";
-  R.len = lenV.startsWith("m") ? Math.max(1, Math.ceil(+lenV.slice(1) * R.bpm / (p.p.length / p.spb))) : +lenV; R.ramp = R.len === 0 && $("#rgRamp", el).checked; R.guide = $("#rgGuide", el).checked;
+  R.len = lenV.startsWith("m") ? Math.max(1, Math.ceil(+lenV.slice(1) * R.bpm / (p.p.length / p.spb))) : +lenV; R.ramp = R.len === 0 && $("#rgRamp", el).checked; R.guide = $("#rgGuide", el).checked; R.band = $("#rgBand", el).checked;
   R.slotsPerBar = p.p.length; R.beatsPerBar = p.p.length / p.spb;
   const beat = 60 / R.bpm;
   R.k = -R.beatsPerBar * p.spb;   // compás de entrada, en casillas
@@ -297,10 +305,16 @@ function tick() {
     } else {
       const i = R.k % R.slotsPerBar, bar = Math.floor(R.k / R.slotsPerBar), beatIdx = bar * R.beatsPerBar + Math.floor(i / spb);
       if (R.len && bar >= R.len) { finishAt(R.next); return; }
-      if (i % spb === 0) A.click(i === 0, R.next, R.guide ? .55 : 1);
+      const chName = R.plan.at(beatIdx), nxName = R.plan.next(beatIdx);
+      if (R.band) {
+        A.playBandSlot(p.id, chordRootMidi(chName), i, spb, R.next, slotDur, .66, {
+          drums: true, bass: true, nextRoot: chordRootMidi(nxName),
+          isSectionStart: i === 0 && bar % 4 === 0, isFillBar: bar % 4 === 3,
+        });
+      } else if (i % spb === 0) A.click(i === 0, R.next, R.guide ? .55 : 1);
       const c = p.p[i];
       R.sched.push({ t: R.next, i, beatIdx, bar });
-      if (R.guide) playHit(c, CHORDS[R.plan.at(beatIdx)]?.f || CHORDS.Em.f, R.next, slotDur);
+      if (R.guide) playHit(c, CHORDS[chName]?.f || CHORDS.Em.f, R.next, slotDur);
       if (c !== "-") R.hits.push({ t: R.next, i, c, k: R.k });
       if (i === 0 && bar > 0) {
         R.bars = bar;

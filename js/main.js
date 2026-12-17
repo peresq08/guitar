@@ -11,6 +11,7 @@ import * as afinador from "./views/afinador.js";
 import * as acordes from "./views/acordes.js";
 import * as progreso from "./views/progreso.js";
 import { openQuickJump } from "./ui/quickjump.js";
+import { openSlowdowner } from "./ui/slowdowner.js";
 
 const VIEWS = { hoy, practicar, afinador, acordes, progreso };
 let current = "hoy";
@@ -59,6 +60,7 @@ onRecState(st => $$("[data-rec]").forEach(b => {
   b.title = st.on ? `Grabando: ${st.label}` : "Grabar lo que tocas para escucharte después";
 }));
 $("#navToggle").onclick = () => setNavMini(!root.classList.contains("nav-mini"));
+$("#tgSlow").onclick = () => openSlowdowner();
 $("#tgSide").onclick = () => setSideHidden(!root.classList.contains("side-hidden"));
 $("#tgFocus").onclick = () => setFocus(true);
 $("#focusExit").onclick = () => setFocus(false);

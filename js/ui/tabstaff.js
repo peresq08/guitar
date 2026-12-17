@@ -8,7 +8,57 @@ const BODY = '"Barlow", system-ui, sans-serif';
 const TECH = "#ffc46b";
 export const GUTTER = 30;
 import { laneScale, cycleLane } from "../store.js";
-const TOP0 = 36, TOP_SHAPES = 54, BOTTOM = 24, ROW = 22, CUR_FRAC = .3;
+const TOP0 = 36, TOP_SHAPES = 54, BOTTOM = 24, BOTTOM_GUIDES = 36, ROW = 22, CUR_FRAC = .3;
+
+// Guía automática de dirección de púa (↓/↑) y dedo de mano izquierda (1–4) por evento
+const guideCache = new WeakMap();
+export function computeGuides(tab) {
+  if (!tab?.ev?.length) return [];
+  if (guideCache.has(tab)) return guideCache.get(tab);
+  const ev = tab.ev, C = tab.compases || [], tpb = tab.tpb || 960;
+  // Ancla de traste por compás (traste mínimo > 0 y amplitud)
+  const barStats = new Map();
+  for (let i = 0; i < ev.length; i++) {
+    const c = ev[i].c;
+    let st = barStats.get(c);
+    if (!st) { st = { min: Infinity, max: 0 }; barStats.set(c, st); }
+    for (const n of ev[i].n) {
+      if (n[1] > 0 && !n[3].includes("x")) {
+        if (n[1] < st.min) st.min = n[1];
+        if (n[1] > st.max) st.max = n[1];
+      }
+    }
+  }
+  const out = new Array(ev.length);
+  for (let i = 0; i < ev.length; i++) {
+    const e = ev[i];
+    let pick = "";
+    if (!e.n.every(n => /[HS]/.test(n[3]))) {
+      const comp = C[e.c] || { n: 4, d: 4, s: 0 };
+      const beatTicks = tpb * 4 / (comp.d || 4);
+      const t = e.t ?? i * (tpb / 2);
+      const inBeat = (((t - (comp.s ?? 0)) % beatTicks) + beatTicks) % beatTicks;
+      if (inBeat < beatTicks * .18) pick = "↓";
+      else {
+        const halfIdx = Math.round(inBeat / (beatTicks / 2));
+        pick = halfIdx % 2 === 0 ? "↓" : "↑";
+      }
+    }
+    const st = barStats.get(e.c);
+    let anchor = st && st.min < Infinity ? st.min : 1;
+    if (st && st.max - st.min > 4) {
+      let wMin = Infinity;
+      for (let j = Math.max(0, i - 2); j <= Math.min(ev.length - 1, i + 2); j++) {
+        for (const n of ev[j].n) if (n[1] > 0 && !n[3].includes("x") && n[1] < wMin) wMin = n[1];
+      }
+      if (wMin < Infinity) anchor = wMin;
+    }
+    const fingers = e.n.map(n => (n[1] > 0 && !n[3].includes("x")) ? Math.min(4, Math.max(1, n[1] - anchor + 1)) : 0);
+    out[i] = { pick, fingers };
+  }
+  guideCache.set(tab, out);
+  return out;
+}
 
 // Posiciones horizontales de los eventos [from, to]: proporcionales a la duración, con mínimo y máximo.
 export function layout(tab, from, to, k = laneScale()) {
@@ -29,17 +79,18 @@ export function layout(tab, from, to, k = laneScale()) {
   }
   return { items, bars, secs, width: x + 40, k };
 }
-export const staffHeight = (S, shapes, k = laneScale()) => (shapes ? TOP_SHAPES : TOP0) + (S - 1) * ROW * k + BOTTOM;
+export const staffHeight = (S, shapes, k = laneScale(), guides = true) => (shapes ? TOP_SHAPES : TOP0) + (S - 1) * ROW * k + (guides ? BOTTOM_GUIDES : BOTTOM);
 
 // Dibuja la tab en el contexto g. o: { tab, w, h, off, cur, status, playX, labels, x0 (inicio visible) }
 export function paint(g, L, o) {
   const { tab, w, h } = o, off = o.off || 0, status = o.status || new Map();
   const K0 = L.k || 1, S0 = tab.cuerdas, top0 = o.shapes?.length ? TOP_SHAPES : TOP0;
+  const showGuides = o.guides !== false, bottom = showGuides ? BOTTOM_GUIDES : BOTTOM;
   // si sobra alto (pantalla completa), centra las cuerdas verticalmente
-  const spare = h - top0 - BOTTOM - (S0 - 1) * ROW * K0, TOP = top0 + Math.max(0, spare / 2);
+  const spare = h - top0 - bottom - (S0 - 1) * ROW * K0, TOP = top0 + Math.max(0, spare / 2);
   const labY = o.shapes?.length ? TOP - 40 : TOP - 20;
   const K = L.k || 1;
-  const S = tab.cuerdas, rowH = Math.min(ROW * K, (h - TOP - BOTTOM) / Math.max(1, S - 1)), Y = s => TOP + s * rowH, yLow = Y(S - 1);
+  const S = tab.cuerdas, rowH = Math.min(ROW * K, (h - TOP - bottom) / Math.max(1, S - 1)), Y = s => TOP + s * rowH, yLow = Y(S - 1);
   g.strokeStyle = "rgba(255,255,255,.16)"; g.lineWidth = 1;
   for (let s = 0; s < S; s++) { g.beginPath(); g.moveTo(GUTTER - 4, Math.round(Y(s)) + .5); g.lineTo(w, Math.round(Y(s)) + .5); g.stroke(); }
   g.save(); g.beginPath(); g.rect(GUTTER, 0, w - GUTTER, h); g.clip();
@@ -88,24 +139,35 @@ export function paint(g, L, o) {
   const fs = Math.max(11, Math.min(14 * K, rowH * .7));
   const tw = (it, n) => (labelOf(n).length) * fs * .62 + 6;
   // Palm mute: "P.M." con línea punteada bajo los eventos seguidos que lo llevan
+  const pmXs = [];
   g.font = `800 ${Math.round(11 * Math.min(K, 1.6))}px ${BODY}`; g.textAlign = "left"; g.textBaseline = "middle";
   for (let k = 0; k < L.items.length; k++) {
     const isPM = it => it && it.e.n.some(n => n[3].includes("m"));
     if (!isPM(L.items[k]) || isPM(L.items[k - 1])) continue;
     let j = k; while (isPM(L.items[j + 1]) && L.items[j + 1].e.c - L.items[j].e.c <= 1) j++;
     const xa = L.items[k].x - 10, xb = L.items[j].x + 10;
+    pmXs.push([xa - 4, xb + 4]);
     if (!vis(xa) && !vis(xb) && !(xa < off && xb > off + w)) continue;
-    const yy = yLow + 15;
+    const yy = yLow + 14;
     g.fillStyle = TECH; g.fillText("P.M.", xa, yy);
     if (xb - xa > 34) { g.strokeStyle = TECH; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(xa + 28, yy); g.lineTo(xb, yy); g.stroke(); g.setLineDash([]); g.beginPath(); g.moveTo(xb, yy - 4); g.lineTo(xb, yy + 4); g.stroke(); }
   }
+  const guides = showGuides ? computeGuides(tab) : null;
   // notas y técnicas
   g.textBaseline = "middle";
   for (let k = 0; k < L.items.length; k++) {
     const it = L.items[k]; if (!vis(it.x)) continue;
     const st = status.get(it.i), nx = L.items[k + 1];
     const isCur = o.playX != null ? Math.abs(it.x - o.playX) < 13 * Math.min(K0, 1.6) : it.i === o.cur;
-    for (const n of it.e.n) {
+    const gd = guides ? guides[it.i] : null;
+    if (gd?.pick) {
+      const underPM = pmXs.some(([xa, xb]) => it.x >= xa && it.x <= xb);
+      g.font = `700 11px ${MONO}`; g.textAlign = "center";
+      g.fillStyle = isCur ? "#f2a33a" : "rgba(238,241,245,.5)";
+      g.fillText(gd.pick, it.x, yLow + (underPM ? 26 : 16));
+    }
+    for (let ni = 0; ni < it.e.n.length; ni++) {
+      const n = it.e.n[ni];
       const [s, f, , fl] = n, y = Y(s), txt = labelOf(n), wdt = tw(it, n);
       g.fillStyle = isCur ? "#f2a33a" : "#121820";
       roundRect(g, it.x - wdt / 2, y - fs * .62, wdt, fs * 1.24, 4); g.fill();
@@ -113,6 +175,13 @@ export function paint(g, L, o) {
       g.font = `700 ${fl.includes("g") ? fs - 2 : fs}px ${MONO}`; g.textAlign = "center";
       g.fillStyle = isCur ? "#1c1306" : st === "ok" ? "#41d184" : st === "meh" ? "#ffb23f" : st === "wrong" ? "#ff5c4f" : (st === "skip" || st === "miss") ? "rgba(255,255,255,.32)" : fl.includes("x") ? "#ff9a8f" : fl.includes("g") ? "rgba(238,241,245,.7)" : "#eef1f5";
       g.fillText(txt, it.x, y + .5);
+      const fin = gd?.fingers?.[ni] || 0;
+      if (fin > 0 && it.e.n.length <= 2 && !fl.includes("/") && !fl.includes("b")) {
+        g.font = `700 9px ${BODY}`; g.textAlign = "left";
+        g.fillStyle = isCur ? "#ffc46b" : "rgba(242,163,58,.76)";
+        g.fillText(String(fin), it.x + wdt / 2 + 3, y + fs * .3);
+        g.textAlign = "center";
+      }
       g.strokeStyle = TECH; g.fillStyle = TECH; g.lineWidth = 1.7;
       const nn = nx && nx.e.n.find(m => m[0] === s);
       // hammer-on / pull-off: arco sobre la cuerda hasta la nota siguiente, con h o p
@@ -159,7 +228,7 @@ export class TabStaff {
     const zb = document.createElement("button"); zb.className = "lanesize"; zb.type = "button"; zb.textContent = "A+";
     zb.title = "Cambiar el tamaño de la tab"; zb.setAttribute("aria-label", "Cambiar el tamaño de la tab");
     zb.onclick = e => { e.stopPropagation(); cycleLane(); }; this.wrap.appendChild(zb);
-    this.tab = null; this.L = { items: [], bars: [], secs: [], width: 0 }; this.cur = -1; this.status = new Map(); this.off = 0; this.target = 0; this.raf = 0; this.onPick = onPick;
+    this.tab = null; this.L = { items: [], bars: [], secs: [], width: 0 }; this.cur = -1; this.status = new Map(); this.off = 0; this.target = 0; this.raf = 0; this.onPick = onPick; this.showGuides = true;
     new ResizeObserver(() => {
       if (this.tab && Math.abs(this.L.k - this.scale()) > .04) { this.L = layout(this.tab, this.rng[0], this.rng[1], this.scale()); }
       this.follow(true); this.draw();
@@ -174,8 +243,8 @@ export class TabStaff {
   get items() { return this.L.items; }
   // Escala: la del ajuste de tamaño, o más si la tab tiene más alto disponible (pantalla completa)
   scale() {
-    const h = this.wrap.clientHeight, S = this.tab?.cuerdas || 6, top = this.shapes?.length ? TOP_SHAPES : TOP0;
-    const fit = h ? (h - top - BOTTOM) / Math.max(1, S - 1) / ROW : 1;
+    const h = this.wrap.clientHeight, S = this.tab?.cuerdas || 6, top = this.shapes?.length ? TOP_SHAPES : TOP0, btm = this.showGuides ? BOTTOM_GUIDES : BOTTOM;
+    const fit = h ? (h - top - btm) / Math.max(1, S - 1) / ROW : 1;
     return Math.round(Math.max(laneScale(), Math.min(2.2, fit)) * 20) / 20;
   }
   get width() { return this.L.width; }
@@ -200,6 +269,7 @@ export class TabStaff {
     return a + (b - a) * Math.max(0, Math.min(1, frac));
   }
   setLabels(afin) { this.labels = afin; this.draw(); }
+  setGuides(on) { this.showGuides = !!on; this.draw(); }
   setShapes(list) { this.shapes = list || []; this.wrap.classList.toggle("shapes", !!this.shapes.length); if (this.tab) this.L = layout(this.tab, this.rng[0], this.rng[1], this.scale()); this.draw(); }
   setCursor(i, instant = false) { this.cur = i; this.follow(instant); }
   mark(i, st) { this.status.set(i, st); this.kick(); }
@@ -229,7 +299,7 @@ export class TabStaff {
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
     const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
     if (!this.tab) return;
-    paint(g, this.L, { tab: this.tab, w, h, off: this.off, cur: this.cur, status: this.status, playX: this.playX, labels: this.labels, shapes: this.shapes });
+    paint(g, this.L, { tab: this.tab, w, h, off: this.off, cur: this.cur, status: this.status, playX: this.playX, labels: this.labels, shapes: this.shapes, guides: this.showGuides });
   }
 }
 function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }

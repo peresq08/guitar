@@ -10,7 +10,7 @@ import { buildTabBacking, attachTextTabBacking } from "../tabs/banda.js";
 import { extractFromWebText } from "../tabs/extractor.js";
 import { isDesktop, listLocalTabs, fetchLocalTabBytes, saveLocalTab } from "../desktop.js";
 import { loadAlphaTab, readScore, listTracks, guessTrack, trackToTab, tuningLabel, tracksForBacking, fixTabTexts, fixText } from "../tabs/gp.js";
-import { TabStaff, fretMini, noteName, pcName, stringName, renderFullTab } from "../ui/tabstaff.js";
+import { TabStaff, fretMini, noteName, pcName, stringName, renderFullTab, computeGuides } from "../ui/tabstaff.js";
 import { findShapes, shapeHint } from "../tabs/formas.js";
 import { savePistas, loadPista, deletePistas } from "../tabs/pistas.js";
 import { Feedback, swapText } from "../ui/highway.js";
@@ -97,6 +97,7 @@ export function mountTabs(container) {
       <label class="chip-toggle tb-tempo" title="La app toca la tab contigo (mejor con audífonos)"><input type="checkbox" id="tbGuide"> Sonido guía</label>
       <button class="btn small tb-learn" id="tbListen">Escuchar</button>
       <button class="btn small" id="tbMix" hidden>Pistas</button>
+      <button class="btn small tb-tempo" id="tbRamp" title="Subir la velocidad automáticamente cada ciertas vueltas">Rampa</button>
       <button class="icon-btn" id="tbCal" aria-label="Ajustes: afinación, clic, velocidad y micrófono" title="Ajustes: afinación, clic, velocidad y micrófono"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg></button>
       <button class="btn small" id="tbSkip" hidden>Saltar nota</button>
       <button class="btn primary" id="tbStart" data-primary>Empezar</button>
@@ -142,6 +143,7 @@ export function mountTabs(container) {
   $("#tbHome", el).onclick = goStart;
   $("#tbFull", el).onclick = openFull;
   $("#tbMix", el).onclick = openMixer;
+  $("#tbRamp", el).onclick = () => { if (!T.run) openRampSheet(); };
   document.addEventListener("keydown", e => {
     if (el.offsetParent === null || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target.closest && e.target.closest("input,select,textarea,[contenteditable]")) return;
@@ -217,16 +219,57 @@ function render() {
   if (!sel.value) sel.value = "custom";
   $("#tbBars", el).hidden = sel.value !== "custom";
   $("#tbA", el).value = r.a + 1; $("#tbB", el).value = r.b + 1; $("#tbA", el).max = $("#tbB", el).max = N;
-  staff.set(t, r.from, r.to); staff.setLabels(viewTuning(t)); staff.setShapes(shapesOf(t));
+  staff.set(t, r.from, r.to); staff.setLabels(viewTuning(t)); staff.setShapes(shapesOf(t)); staff.setGuides(data.ajustes.tabGuides !== false);
   let pos = p.pos != null && p.pos >= r.from && p.pos <= r.to ? p.pos : r.from;
   L.view = pos; staff.setCursor(pos, true);
-  show(); applyMode(); renderLib(); paintMix();
+  show(); applyMode(); renderLib(); paintMix(); paintRampBtn();
+}
+function rampCfg() {
+  return Object.assign({ on: false, start: .5, target: 1, step: .05, passes: 2 }, data.ajustes.tabRamp || {});
+}
+function paintRampBtn() {
+  const b = $("#tbRamp", el); if (!b) return;
+  const rc = rampCfg(), t = curTab();
+  b.classList.toggle("on", !!rc.on);
+  b.textContent = rc.on && t ? `Rampa ${Math.round(velOf(t) * 100)}→${Math.round(rc.target * 100)}%` : "Rampa";
+}
+function openRampSheet() {
+  const t = curTab(), rc = rampCfg();
+  const curV = Math.round(velOf(t) * 100) / 100;
+  const startVal = rc.on ? rc.start : Math.min(.95, Math.max(.3, curV));
+  const { body } = sheet("Entrenador de velocidad (Rampa)", () => paintRampBtn());
+  const pctOpts = (min, max, sel) => {
+    const xs = [];
+    for (let v = min; v <= max + 1; v += 5) xs.push(`<option value="${(v / 100).toFixed(2)}" ${Math.round(sel * 100) === v ? "selected" : ""}>${v}%</option>`);
+    return xs.join("");
+  };
+  body.innerHTML = `<p class="sheet-lead">Sube la velocidad de forma automática cada cierto número de vueltas. Ideal para dominar riffs difíciles de lento a original.</p>
+    <div class="ms-block"><label class="switch"><input type="checkbox" id="rmOn" ${rc.on ? "checked" : ""}> Activar rampa automática</label></div>
+    <div class="grid2">
+      <label class="field">Velocidad inicial<select id="rmStart">${pctOpts(30, 95, startVal)}</select></label>
+      <label class="field">Velocidad meta<select id="rmTarget">${pctOpts(60, 120, rc.target)}</select></label>
+      <label class="field">Subir por paso<select id="rmStep"><option value="0.05" ${rc.step <= .06 ? "selected" : ""}>+5%</option><option value="0.10" ${rc.step > .06 ? "selected" : ""}>+10%</option></select></label>
+      <label class="field">Vueltas por velocidad<select id="rmPasses"><option value="1" ${rc.passes === 1 ? "selected" : ""}>1 vuelta</option><option value="2" ${rc.passes === 2 ? "selected" : ""}>2 vueltas</option><option value="3" ${rc.passes === 3 ? "selected" : ""}>3 vueltas</option></select></label>
+    </div>
+    <p class="note">Funciona con o sin micrófono. Si usas micrófono, solo sube de nivel cuando logras al menos 75% de precisión.</p>
+    <div class="row between sheet-foot"><button class="btn" id="rmSave">Guardar</button><button class="btn primary" id="rmGo">Empezar rampa ahora</button></div>`;
+  const readForm = forceOn => {
+    const start = +$("#rmStart", body).value, target = Math.max(start + .05, +$("#rmTarget", body).value);
+    return { on: forceOn != null ? forceOn : $("#rmOn", body).checked, start, target: Math.min(1.2, Math.round(target * 100) / 100), step: +$("#rmStep", body).value, passes: +$("#rmPasses", body).value };
+  };
+  $("#rmSave", body).onclick = () => { data.ajustes.tabRamp = readForm(); save(); paintRampBtn(); closeSheet(); toast(data.ajustes.tabRamp.on ? "Rampa automática activada" : "Rampa desactivada"); };
+  $("#rmGo", body).onclick = () => {
+    const cfg = readForm(true);
+    data.ajustes.tabRamp = cfg; data.ajustes.tabLoop = true; $("#tbLoop", el).checked = true;
+    setVel(t, cfg.start); save(); paintVel(); paintRampBtn(); closeSheet(); tempoStart();
+  };
 }
 function paintVel() {
   const t = curTab(), v = velOf(t), base = t.tempo || 80;
   $("#tbVel", el).textContent = Math.round(v * 100) + "%";
   $("#tbTempo", el).textContent = `${t.tempo ? "" : "≈"}${Math.round(base * v)} BPM`;
   $("#tbVel", el).closest(".tbvel").title = t.tempo ? `Velocidad: ${Math.round(base * v)} de ${t.tempo} BPM originales` : "Velocidad (la tab de texto no trae tempo; es aproximado)";
+  paintRampBtn();
 }
 function applyMode() {
   const t = curTab(), m = modeOf(t);
@@ -275,6 +318,15 @@ function show() {
   now.classList.toggle("multi", e.n.length > 1);
   const sh = shapeAt(t, i);
   if (sh) where.insertAdjacentHTML("beforeend", `<span class="tbshape" title="Pon la mano en esta forma de acorde y toca las notas sin moverla">Mano en <b>${esc(shapeHint(sh.shape))}</b></span>`);
+  if (data.ajustes.tabGuides !== false) {
+    const gd = computeGuides(t)[i];
+    if (gd) {
+      const fins = gd.fingers.filter(Boolean);
+      const finTxt = fins.length === 1 ? `dedo ${fins[0]}` : fins.length > 1 ? `dedos ${fins.join("-")}` : "";
+      const txt = [gd.pick ? `púa ${gd.pick}` : "", finTxt].filter(Boolean).join(" · ");
+      if (txt) where.insertAdjacentHTML("beforeend", `<span class="tbshape tbguides" title="Sugerencia de púa y digitación">${esc(txt)}</span>`);
+    }
+  }
   $("#tbFret", el).innerHTML = fretMini(t, e.n, nx && i < r.to ? nx.n : [], sh ? sh.shape : null);
   $("#tbSub", el).textContent = `Compás ${e.c + 1} · nota ${i - r.from + 1} de ${r.to - r.from + 1}${t.capo ? ` · cejilla ${t.capo}º` : ""}${isStd(t) ? "" : prog(t).afin === "std" ? " · tu guitarra en estándar" : " · afina " + tuningName(t).short}`;
 }
@@ -857,13 +909,14 @@ function openSettings() {
         <label class="field">Motor de audio
           <select id="tbEngSel"><option value="studio" ${st.mode === "studio" ? "selected" : ""}>Estudio · Samples reales</option><option value="synth" ${st.mode === "synth" ? "selected" : ""}>Sintetizador ligero</option></select></label>
         <label class="field">Tono
-          <select id="tbToneSel"><option value="">Automático según el riff</option><option value="acustica">Acústica</option><option value="limpia">Eléctrica limpia</option><option value="crunch">Rock (crunch)</option></select></label>
+          <select id="tbToneSel"><option value="">Automático según el riff</option>${A.AMP_PRESETS.map(p => `<option value="${p.id}">${esc(p.label)}</option>`).join("")}</select></label>
       </div>
       <span class="note" id="tbEngNote">${st.mode === "studio" ? (st.ready ? `Samples reales activos (${st.readyCount}/${st.total} instrumentos)` : `Cargando samples reales en segundo plano (${st.readyCount}/${st.total})…`) : "Modo ligero sin descarga de samples"}</span></div>
     <div class="ms-block"><b>Movimiento de la tab</b><span class="note">Al escuchar y al tocar con tempo.</span>
       <div class="seg" role="radiogroup" aria-label="Movimiento de la tab"><button role="radio" data-mov="nota">Nota por nota</button><button role="radio" data-mov="continuo">Continuo</button></div>
       <span class="note" id="tbMovNote"></span></div>
-    <div class="ms-block"><b>Con tempo</b>
+    <div class="ms-block"><b>Con tempo y guías</b>
+      <label class="switch"><input type="checkbox" id="tsGuides"> Mostrar guía de púa (↓/↑) y dedos (1–4)</label>
       <label class="switch"><input type="checkbox" id="tbClick"> Clic de metrónomo en cada tiempo</label>
       <label class="switch"><input type="checkbox" id="tbAuto"> Subir la velocidad sola: +5% cuando una vuelta sale con 90% o más, −5% si baja de 70%</label></div>
     <div class="ms-block"><b>Micrófono</b><span class="note">Sensibilidad, ruido del cuarto, prueba de bocinas y retraso del micrófono (para calificar a tiempo en Con tempo).</span>
@@ -886,9 +939,10 @@ function openSettings() {
       $("#tbEngNote", body).textContent = s2.mode === "studio" ? (s2.ready ? `Samples reales activos (${s2.readyCount}/${s2.total} instrumentos)` : `Cargando samples reales (${s2.readyCount}/${s2.total})…`) : "Modo ligero sin descarga de samples";
     };
   }
-  const ck = $("#tbClick", body), au = $("#tbAuto", body);
-  ck.checked = data.ajustes.tabClick !== false; au.checked = data.ajustes.tabAuto !== false;
+  const ck = $("#tbClick", body), au = $("#tbAuto", body), gd = $("#tsGuides", body);
+  ck.checked = data.ajustes.tabClick !== false; au.checked = data.ajustes.tabAuto !== false; gd.checked = data.ajustes.tabGuides !== false;
   ck.onchange = () => { data.ajustes.tabClick = ck.checked; save(); }; au.onchange = () => { data.ajustes.tabAuto = au.checked; save(); };
+  gd.onchange = () => { data.ajustes.tabGuides = gd.checked; save(); staff.setGuides(gd.checked); show(); };
   const tg = $("#tbTuneGo", body);
   if (tg) tg.onclick = () => { closeSheet(); window.dispatchEvent(new CustomEvent("riff:go", { detail: { view: "afinador", opts: { afinacion: t.afin.slice().reverse() } } })); };
   const ts = $("#tbTuneSel", body);
@@ -1093,7 +1147,7 @@ async function tempoStart() {
   T.mic = data.ajustes.tabMic !== false;
   if (T.mic && !(await A.micOn())) { T.mic = false; toast(A.mic.error || "Sin micrófono: la tab avanza al tempo pero no se califica"); }
   if (T.mic && (data.ajustes.tabGuide || t.acomp?.some(x => mixOn(t, x)))) warnGuideEcho();
-  T.run = true; practiceStart("tabs"); T.pass = 0; T.startedAt = performance.now(); T.lat = data.ajustes.latenciaMic ?? .05;
+  T.run = true; practiceStart("tabs"); T.pass = 0; T.rampPass = 0; T.startedAt = performance.now(); T.lat = data.ajustes.latenciaMic ?? .05;
   if (T.mic) A.startOnsets(o => onsetIn(o));
   $("#tbStage", el).classList.add("live"); $("#tbStart", el).textContent = "Detener";
   el.querySelectorAll(".tbvel button").forEach(b => b.disabled = true);
@@ -1206,15 +1260,44 @@ function frameDraw() {
   if (k !== T.k) { T.k = k; $("#tbSub", el).dataset.c = ""; showAt(a.i); $("#tbLab", el).textContent = T.mic ? "Tocando" : "Tocando (sin calificar)"; }
 }
 function showAt(i) { L.view = i; show(); }
+function stepRamp(t, pctOk = 1) {
+  const rc = rampCfg();
+  if (!rc.on) return { note: "", finished: false, shouldLoop: false };
+  if (pctOk < .75) return { note: `Rampa: repite al ${Math.round(velOf(t) * 100)}% (logra ≥75% para subir).`, finished: false, shouldLoop: true };
+  T.rampPass = (T.rampPass || 0) + 1;
+  if (T.rampPass < rc.passes) return { note: `Rampa: vuelta ${T.rampPass}/${rc.passes} al ${Math.round(velOf(t) * 100)}%.`, finished: false, shouldLoop: true };
+  T.rampPass = 0;
+  const curV = velOf(t);
+  if (curV + .001 >= rc.target) {
+    rc.on = false; data.ajustes.tabRamp = rc; save(); paintRampBtn(); A.chime();
+    return { note: `¡Meta de rampa alcanzada al ${Math.round(rc.target * 100)}%!`, finished: true, shouldLoop: false };
+  }
+  const nv = Math.min(rc.target, Math.round((curV + rc.step) * 100) / 100);
+  setVel(t, nv); paintVel();
+  return { note: `Rampa: ¡subimos a ${Math.round(nv * 100)}%!`, finished: false, shouldLoop: true };
+}
 function passDone() {
   clearInterval(T.iv);
   const t = curTab(), r = T.r, p = prog(t), n = T.ev.length;
-  if (!T.mic) { if (data.ajustes.tabLoop && T.run) { T.pass++; startPass(); } else tempoStop(); return; }
+  if (!T.mic) {
+    const rRes = stepRamp(t, 1);
+    if (rRes.note) {
+      $("#tbProg", el).innerHTML = `<div class="row between" style="gap:10px"><span><b>${esc(rRes.note)}</b></span></div>`;
+      toast(rRes.note);
+    }
+    if ((data.ajustes.tabLoop || rRes.shouldLoop) && !rRes.finished && T.run) { T.pass++; startPass(); }
+    else tempoStop(Boolean(rRes.note));
+    return;
+  }
   const c = { ok: 0, meh: 0, wrong: 0, miss: 0 }; T.ev.forEach(x => c[x.st]++);
   const pct = n ? (c.ok + c.meh * .5) / n : 0;
-  const v0 = T.speed; let v1 = v0, note = "";
+  const v0 = T.speed; let v1 = v0, note = "", rampRes = null;
   if (T.partial) note = "Vuelta incompleta: la velocidad no cambia.";
-  else if (data.ajustes.tabAuto !== false) {
+  else if (rampCfg().on) {
+    rampRes = stepRamp(t, pct);
+    v1 = velOf(t);
+    note = rampRes.note;
+  } else if (data.ajustes.tabAuto !== false) {
     if (pct >= .9 && v0 < 1) { v1 = Math.min(1, v0 + .05); note = `Sube a ${Math.round(v1 * 100)}%.`; }
     else if (pct < .7 && v0 > .3) { v1 = Math.max(.3, v0 - .05); note = `Baja a ${Math.round(v1 * 100)}% para afianzarla.`; }
     else note = pct >= .9 ? "¡Ya la tocas a velocidad original!" : "Se queda la velocidad.";
@@ -1225,23 +1308,40 @@ function passDone() {
   const enough = !T.partial || n >= T.totalEv * .5;   // una vuelta a medias cuenta para récord si llegaste a la mitad
   const better = enough && (!rec || (pct >= .9 ? (rec.pct < .9 || v0 > rec.vel) : (rec.pct < .9 && pct > rec.pct)));
   if (better || rec) p.tempo[r.key] = { pct: better ? pct : rec.pct, vel: better ? v0 : rec.vel, pasadas: (rec?.pasadas || 0) + (enough ? 1 : 0), t: Date.now() };
-  if (v1 !== v0) setVel(t, v1); else save();
+  if (v1 !== v0 && !rampRes) setVel(t, v1); else save();
   paintVel();
+  // Diagnóstico accionable de timing (adelantado vs atrasado)
+  const offsets = T.ev.filter(x => x.onset != null).map(x => x.onset);
+  let timingHint = "";
+  if (offsets.length >= 4) {
+    const meanMs = Math.round((offsets.reduce((s, x) => s + x, 0) / offsets.length) * 1000);
+    timingHint = meanMs > 28 ? `En promedio atacaste ${meanMs} ms tarde (anticipa ligeramente el pulso).` :
+      meanMs < -28 ? `En promedio te adelantaste ${Math.abs(meanMs)} ms (espera un poco al pulso).` :
+      `Pulso parejo (${meanMs >= 0 ? "+" : ""}${meanMs} ms).`;
+  }
   // compás con más errores
-  const byBar = {}; T.ev.forEach(x => { if (x.st === "wrong" || x.st === "miss") { const bar = t.ev[x.i].c; byBar[bar] = (byBar[bar] || 0) + 1; } });
-  const worst = Object.entries(byBar).sort((a, b) => b[1] - a[1])[0];
+  const byBar = {}, byBarSoft = {};
+  T.ev.forEach(x => {
+    const bar = t.ev[x.i].c;
+    if (x.st === "wrong" || x.st === "miss") byBar[bar] = (byBar[bar] || 0) + 1;
+    if (x.st !== "ok") byBarSoft[bar] = (byBarSoft[bar] || 0) + 1;
+  });
+  const worst = Object.entries(byBar).sort((a, b) => b[1] - a[1])[0] || Object.entries(byBarSoft).sort((a, b) => b[1] - a[1])[0];
   const parts = [`${T.partial ? "Hasta donde llegaste: " : ""}<b>${Math.round(pct * 100)}%</b> bien a ${Math.round(v0 * 100)}% de velocidad`, `${c.ok} a tiempo`];
   if (c.meh) parts.push(`${c.meh} tarde, temprano o sin ataque claro`); if (c.wrong) parts.push(`${c.wrong} ${c.wrong === 1 ? "equivocada" : "equivocadas"}`); if (c.miss) parts.push(`${c.miss} sin tocar`);
-  const msg = parts.join(" · ") + (note ? ". " + note : "");
+  const msg = parts.join(" · ") + (timingHint ? ". " + timingHint : "") + (note ? " " + note : "");
   if (worst && worst[1] >= 2) p.dificil = { a: +worst[0], b: +worst[0], titulo: t.titulo, t: Date.now(), por: "tempo", pct: Math.round(pct * 100) };
   else if (pct >= .9 && p.dificil && p.dificil.a >= r.a && p.dificil.b <= r.b) delete p.dificil;
   save();
-  const worstBtn = worst && worst[1] >= 2 ? `<button class="btn small" id="tbFix" data-bar="${worst[0]}">Aprender el compás ${+worst[0] + 1}</button>` : "";
-  $("#tbProg", el).innerHTML = `<div class="row between" style="gap:10px"><span>${msg}</span>${worstBtn}</div>`;
+  const wBar = worst && worst[1] >= 2 ? +worst[0] : null;
+  const btns = wBar != null ? `<span class="row" style="gap:6px"><button class="btn small" id="tbIsolate" data-bar="${wBar}">Aislar compás ${wBar + 1} al 60%</button><button class="btn small" id="tbFix" data-bar="${wBar}">Aprender compás ${wBar + 1}</button></span>` : "";
+  $("#tbProg", el).innerHTML = `<div class="row between" style="gap:10px"><span>${msg}</span>${btns}</div>`;
   const fix = $("#tbFix", el);
   if (fix) fix.onclick = () => { stopAll(); const bar = +fix.dataset.bar; p.sel = { a: bar, b: bar, custom: true }; p.pos = null; p.modo = "aprender"; save(); render(); };
+  const iso = $("#tbIsolate", el);
+  if (iso) iso.onclick = () => { stopAll(); const bar = +iso.dataset.bar; p.sel = { a: bar, b: Math.min(t.compases.length - 1, bar + 1), custom: true }; p.pos = null; p.modo = "tempo"; data.ajustes.tabLoop = true; setVel(t, .6); save(); render(); tempoStart(); };
   toast(`${Math.round(pct * 100)}% bien${note ? " · " + note : ""}`);
-  if (data.ajustes.tabLoop && T.run && !T.partial) { T.pass++; setTimeout(() => { if (T.run) startPass(); }, 1500); }
+  if ((data.ajustes.tabLoop || rampRes?.shouldLoop) && !rampRes?.finished && T.run && !T.partial) { T.pass++; setTimeout(() => { if (T.run) startPass(); }, 1500); }
   else tempoStop(true);
 }
 function tempoStop(keepMsg) {

@@ -6,6 +6,14 @@ let ac = null, master = null, noiseBuf = null, metalOscReady = false;
 let engineMode = (() => { try { return localStorage.getItem("riff-audio-engine") || "studio"; } catch (e) { return "studio"; } })();
 let buses = null;
 
+export const AMP_PRESETS = [
+  { id: "acustica", label: "Acústica Folk" },
+  { id: "limpia", label: "Clean Fender" },
+  { id: "chorus", label: "Chorus 80s" },
+  { id: "crunch", label: "Crunch Marshall" },
+  { id: "metal", label: "High-Gain Metal" },
+];
+
 function createRoomIR(a, seconds = .65, decay = 3.2) {
   const sr = a.sampleRate, len = Math.floor(sr * seconds);
   const ir = a.createBuffer(2, len, sr);
@@ -79,6 +87,49 @@ function buildBuses(a) {
   const crTrim = a.createGain(); crTrim.gain.value = .58;
   busCrunchAmp.connect(crDrive).connect(crTrim).connect(busCrunchSample);
 
+  // Bus Chorus 80s estéreo: LFO modulado en 2 retardos opuestos sobre eléctrica limpia
+  const busChorus = a.createGain();
+  const chHp = a.createBiquadFilter(); chHp.type = "highpass"; chHp.frequency.value = 90;
+  const chPres = a.createBiquadFilter(); chPres.type = "peaking"; chPres.frequency.value = 2800; chPres.Q.value = .9; chPres.gain.value = 1.8;
+  const chDry = a.createGain(); chDry.gain.value = .74;
+  busChorus.connect(chHp).connect(chPres).connect(chDry);
+  sendRoom(chDry, .3);
+  [[-.68, .016, .65], [.68, .021, .85]].forEach(([panVal, baseMs, rateHz]) => {
+    const dl = a.createDelay(.05); dl.delayTime.value = baseMs;
+    const lfo = a.createOscillator(), lg = a.createGain();
+    lfo.frequency.value = rateHz; lg.gain.value = .0032;
+    lfo.connect(lg).connect(dl.delayTime); lfo.start();
+    const pn = a.createStereoPanner(); pn.pan.value = panVal;
+    const wg = a.createGain(); wg.gain.value = .36;
+    chPres.connect(dl).connect(wg).connect(pn);
+    sendRoom(pn, .28);
+  });
+
+  // Bus High-Gain Metal: más ganancia de válvulas + medios moldeados + gabinete cerrado
+  const busMetalSample = a.createGain();
+  const mtHp = a.createBiquadFilter(); mtHp.type = "highpass"; mtHp.frequency.value = 96;
+  const mtScoop = a.createBiquadFilter(); mtScoop.type = "peaking"; mtScoop.frequency.value = 750; mtScoop.Q.value = 1.1; mtScoop.gain.value = -3.2;
+  const mtPres = a.createBiquadFilter(); mtPres.type = "peaking"; mtPres.frequency.value = 2450; mtPres.Q.value = 1.2; mtPres.gain.value = 3.6;
+  const mtLp = a.createBiquadFilter(); mtLp.type = "lowpass"; mtLp.frequency.value = 4350; mtLp.Q.value = .95;
+  busMetalSample.connect(mtHp).connect(mtScoop).connect(mtPres).connect(mtLp);
+  sendRoom(mtLp, .15);
+
+  const busMetalAmp = a.createGain();
+  const mtDrive = a.createWaveShaper(); mtDrive.curve = distortionCurve(8.4); mtDrive.oversample = "2x";
+  const mtTrim = a.createGain(); mtTrim.gain.value = .48;
+  busMetalAmp.connect(mtDrive).connect(mtTrim).connect(busMetalSample);
+
+  // Bus Delay rítmico sincronizable al BPM
+  const busDelay = a.createGain();
+  const delayNode = a.createDelay(2.0); delayNode.delayTime.value = .375;
+  const dlyLp = a.createBiquadFilter(); dlyLp.type = "lowpass"; dlyLp.frequency.value = 2600;
+  const dlyFb = a.createGain(); dlyFb.gain.value = .28;
+  const dlyWet = a.createGain(); dlyWet.gain.value = .72;
+  busDelay.connect(delayNode);
+  delayNode.connect(dlyLp);
+  dlyLp.connect(dlyFb).connect(delayNode);
+  dlyLp.connect(dlyWet).connect(master);
+
   // Bus Bajo eléctrico: peso en graves y definición en medios-graves
   const busBajo = a.createGain();
   const bsLow = a.createBiquadFilter(); bsLow.type = "peaking"; bsLow.frequency.value = 95; bsLow.Q.value = 1.1; bsLow.gain.value = 3;
@@ -98,12 +149,23 @@ function buildBuses(a) {
   return {
     acustica: busAcustica,
     limpia: busLimpia,
+    chorus: busChorus,
     crunchSample: busCrunchSample,
     crunchAmp: busCrunchAmp,
+    metalSample: busMetalSample,
+    metalAmp: busMetalAmp,
+    delay: busDelay,
+    delayNode,
     bajo: busBajo,
     keys: busKeys,
     drums: busDrums,
   };
+}
+
+export function setDelayBpm(bpm = 100, beats = .75) {
+  if (!ac || !buses?.delayNode) return;
+  const sec = Math.max(.08, Math.min(1.5, (60 / Math.max(40, bpm)) * beats));
+  buses.delayNode.delayTime.setTargetAtTime(sec, ac.currentTime, .04);
 }
 
 export function ctx() {
@@ -180,16 +242,28 @@ function ksBuffer(midi, variant = 0) {
   return buf;
 }
 
+function withDelay(a, dest, delay) {
+  if (!(delay > 0) || !buses?.delay) return dest;
+  const split = a.createGain();
+  split.connect(dest);
+  const send = a.createGain(); send.gain.value = Math.min(.75, delay);
+  split.connect(send).connect(buses.delay);
+  return split;
+}
+
 export function pluck(midi, when, vol = .35, dur = 2.4, opts = {}) {
   const a = ctx(); if (!a || !buses) return;
   const t = Math.max(a.currentTime, when || a.currentTime);
-  const { tone = "acustica", pm = false, bend = 0, slideTo = null, harm = false, vib = false, pan = 0 } = opts || {};
+  const { tone = "acustica", pm = false, bend = 0, slideTo = null, harm = false, vib = false, pan = 0, delay = 0 } = opts || {};
 
   // 1. Motor de Estudio: usa muestras reales multi-zona de FluidR3_GM a través de los buses con reverb y gabinete
   if (engineMode === "studio") {
-    const sfKey = pm && isReady("muted") ? "muted" : (tone === "crunch" ? "crunch" : tone === "limpia" ? "limpia" : "acustica");
-    const dest = tone === "crunch" ? buses.crunchSample : tone === "limpia" ? buses.limpia : buses.acustica;
-    const boost = tone === "crunch" ? 1.05 : tone === "limpia" ? 1.15 : 1.25;
+    const isCrunch = tone === "crunch" || tone === "metal";
+    const isClean = tone === "limpia" || tone === "chorus";
+    const sfKey = pm && isReady("muted") ? "muted" : (isCrunch ? "crunch" : isClean ? "limpia" : "acustica");
+    const rawDest = tone === "metal" ? buses.metalSample : tone === "crunch" ? buses.crunchSample : tone === "chorus" ? buses.chorus : tone === "limpia" ? buses.limpia : buses.acustica;
+    const dest = withDelay(a, rawDest, delay);
+    const boost = tone === "metal" ? 1.02 : tone === "crunch" ? 1.05 : tone === "chorus" ? 1.12 : tone === "limpia" ? 1.15 : 1.25;
     if (playSample(a, sfKey, midi, t, dur, vol, dest, { bend, slideTo, vib, pm, harm, pan, gainBoost: boost })) return;
   }
 
@@ -217,7 +291,8 @@ export function pluck(midi, when, vol = .35, dur = 2.4, opts = {}) {
   if (pm) { g.gain.setValueAtTime(vol * .95, t); g.gain.setTargetAtTime(.0001, t + .04, .035); }
   else { g.gain.setValueAtTime(vol, t); g.gain.setTargetAtTime(.0001, t + d * .82, .085); }
 
-  const dest = tone === "crunch" ? buses.crunchAmp : tone === "limpia" ? buses.limpia : buses.acustica;
+  const rawDest = tone === "metal" ? buses.metalAmp : tone === "crunch" ? buses.crunchAmp : tone === "chorus" ? buses.chorus : tone === "limpia" ? buses.limpia : buses.acustica;
+  const dest = withDelay(a, rawDest, delay);
   let last = g;
   if (pan) { const pn = a.createStereoPanner(); pn.pan.value = pan; g.connect(pn); last = pn; }
   last.connect(dest);
@@ -226,7 +301,7 @@ export function pluck(midi, when, vol = .35, dur = 2.4, opts = {}) {
     const hp = a.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 650;
     s.connect(hp).connect(g);
   } else if (pm) {
-    const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = tone === "crunch" ? 1150 : 850;
+    const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = (tone === "crunch" || tone === "metal") ? 1150 : 850;
     s.connect(lp).connect(g);
   } else {
     s.connect(g);
@@ -235,13 +310,13 @@ export function pluck(midi, when, vol = .35, dur = 2.4, opts = {}) {
 }
 
 export const TUNING = [40, 45, 50, 55, 59, 64];
-export function strum(frets, when, { down = true, gap = .028, vol = .3, dur = 2.4, shift = 0, tone = "acustica", pan = 0 } = {}) {
+export function strum(frets, when, { down = true, gap = .028, vol = .3, dur = 2.4, shift = 0, tone = "acustica", pan = 0, delay = 0 } = {}) {
   const a = ctx(); if (!a) return; const t = Math.max(a.currentTime, when || a.currentTime);
   const notes = [...frets].map((c, i) => c === "x" ? null : TUNING[i] + parseInt(c, 10) + shift).filter(n => n !== null);
   const g = gap * (.9 + Math.random() * .2);
   (down ? notes : notes.slice().reverse()).forEach((m, k) => {
     const dv = vol * (.94 + Math.random() * .12);
-    pluck(m, t + k * g, dv, dur, { tone, pan });
+    pluck(m, t + k * g, dv, dur, { tone, pan, delay });
   });
 }
 
@@ -273,13 +348,26 @@ export function snare(t, vol = 1) {
   const w = humanTime(a, t, .003), v = humanVol(vol);
   if (engineMode === "studio" && playSample(a, "snare", 38, w, 1, v, buses.drums, { gainBoost: .9 })) return;
   const s = a.createBufferSource(); s.buffer = noise();
-  const f = a.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 2600; f.Q.value = .65;
+  const f = a.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 2600 * (.94 + Math.random() * .12); f.Q.value = .65;
   const g = a.createGain(); g.gain.setValueAtTime(.52 * v, w); g.gain.exponentialRampToValueAtTime(.001, w + .21);
   s.connect(f).connect(g).connect(buses.drums); s.start(w, Math.random() * .2); s.stop(w + .23);
   const o = a.createOscillator(), og = a.createGain();
   o.frequency.setValueAtTime(235, w); o.frequency.exponentialRampToValueAtTime(160, w + .08);
   og.gain.setValueAtTime(.34 * v, w); og.gain.exponentialRampToValueAtTime(.001, w + .11);
   o.connect(og).connect(buses.drums); o.start(w); o.stop(w + .12);
+}
+export function ghostSnare(t, vol = .28) {
+  const a = ctx(); if (!a || !buses) return;
+  const w = humanTime(a, t, .004), v = humanVol(vol);
+  if (engineMode === "studio" && playSample(a, "snare", 38, w, .35, v * .44, buses.drums, { gainBoost: .85 })) return;
+  const s = a.createBufferSource(); s.buffer = noise();
+  const f = a.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 3100 * (.94 + Math.random() * .12); f.Q.value = .9;
+  const g = a.createGain(); g.gain.setValueAtTime(.22 * v, w); g.gain.exponentialRampToValueAtTime(.001, w + .09);
+  s.connect(f).connect(g).connect(buses.drums); s.start(w, Math.random() * .3); s.stop(w + .1);
+  const o = a.createOscillator(), og = a.createGain();
+  o.frequency.setValueAtTime(250, w); o.frequency.exponentialRampToValueAtTime(175, w + .05);
+  og.gain.setValueAtTime(.14 * v, w); og.gain.exponentialRampToValueAtTime(.001, w + .06);
+  o.connect(og).connect(buses.drums); o.start(w); o.stop(w + .07);
 }
 function playMetallicSynth(a, w, dur, vol, hpFreq, pan) {
   const s = a.createBufferSource(); s.buffer = noise();
@@ -303,7 +391,7 @@ export function hat(t, vol = 1, open = false) {
   const w = humanTime(a, t, .003), v = humanVol(vol);
   const key = open ? "hatOpen" : "hat", midi = open ? 46 : 42;
   if (engineMode === "studio" && playSample(a, key, midi, w, open ? .5 : .2, v, buses.drums, { pan: .22, gainBoost: .8 })) return;
-  playMetallicSynth(a, w, open ? .26 : .055, v, 7200, .22);
+  playMetallicSynth(a, w, open ? .26 : .055, v, 7200 * (.94 + Math.random() * .12), .22);
 }
 export function crash(t, vol = 1) {
   const a = ctx(); if (!a || !buses) return;
@@ -420,6 +508,7 @@ export function playBandSlot(style, rootMidi, stepInBar, spb, when, slotDur, vol
     if (drums && !inFill) {
       if ((beat === 0 || beat === 2) && sub === 0) kick(when, .82 * vol);
       if ((beat === 1 || beat === 3) && sub === 0) snare(when, .7 * vol);
+      else if ((beat === 1 || beat === 3) && sub === 2) ghostSnare(when, .24 * vol);
       if (sub === 0 || sub === 2) hat(when, (sub === 0 ? .45 : .3) * vol);
     }
     if (bassOn) {
@@ -456,6 +545,7 @@ export function playBandSlot(style, rootMidi, stepInBar, spb, when, slotDur, vol
     if (drums && !inFill) {
       if (((beat === 0 || beat === 2) && sub === 0) || (spb === 4 && beat === 1 && sub === 3)) kick(when, .82 * vol);
       if ((beat === 1 || beat === 3) && sub === 0) snare(when, .72 * vol);
+      else if (spb === 4 && ((beat === 1 && sub === 3) || (beat === 2 && sub === 1))) ghostSnare(when, .3 * vol);
       hat(when, (sub === 0 ? .42 : .24) * vol, beat === 3 && sub === spb - 1);
     }
     if (bassOn) {
@@ -482,6 +572,7 @@ export function playBandSlot(style, rootMidi, stepInBar, spb, when, slotDur, vol
     if (drums && !inFill) {
       if ((beat === 0 && sub === 0) || (beat === 2 && (sub === 0 || (style === "rock8" && spb === 2 && sub === 1)))) kick(when, .86 * vol);
       if ((beat === 1 || beat === 3) && sub === 0) snare(when, .76 * vol);
+      else if (style === "rock8" && ((spb === 4 && beat === 2 && sub === 3) || (spb === 2 && beat === 1 && sub === 1))) ghostSnare(when, .24 * vol);
       if (is8th) hat(when, .42 * vol, beat === 3 && sub > 0);
     }
     if (bassOn && is8th) {

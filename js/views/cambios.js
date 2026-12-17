@@ -53,6 +53,7 @@ export function mountCambios(el) {
       <span id="guiaCtl" class="row" style="gap:8px">
         <label class="chip-toggle"><input type="checkbox" id="gAuto" checked> Tempo automático</label>
         <label class="chip-toggle"><input type="checkbox" id="gMic"> Calificar con micrófono</label>
+        <label class="chip-toggle" title="Batería y bajo acompañando cada cambio"><input type="checkbox" id="gBand"> Banda</label>
         <span id="gManual" class="row" style="gap:6px" hidden>
           <input type="number" id="gBpm" value="60" min="30" max="200" aria-label="Tempo en BPM" style="width:80px"><span class="note">BPM, cambia cada</span>
           <select id="gPer" aria-label="Tiempos por cambio"><option value="4">4</option><option value="2">2</option><option value="1">1</option></select>
@@ -108,10 +109,11 @@ export function mountCambios(el) {
   };
   $("#ecoBtn", el).onclick = () => { if (!C.run) openMicSettings({ chords: [A_(), B_()], onDone: () => { sens.value = data.ajustes.micSens || "media"; setPair(A_(), B_()); } }); };
   $("#calBtn", el).onclick = () => { if (!C.run) openChordCalibration([A_(), B_()], { title: `Calibrar ${A_()} y ${B_()}`, onDone: () => setPair(A_(), B_()) }); };
-  const gAuto = $("#gAuto", el), gMic = $("#gMic", el);
-  gAuto.checked = data.ajustes.tempoAuto !== false; gMic.checked = data.ajustes.calificarMic !== false;
+  const gAuto = $("#gAuto", el), gMic = $("#gMic", el), gBand = $("#gBand", el);
+  gAuto.checked = data.ajustes.tempoAuto !== false; gMic.checked = data.ajustes.calificarMic !== false; gBand.checked = !!data.ajustes.camBand;
   gAuto.onchange = () => { data.ajustes.tempoAuto = gAuto.checked; save(); renderTrainer(); };
   gMic.onchange = () => { data.ajustes.calificarMic = gMic.checked; save(); setMode(C.mode); };
+  gBand.onchange = () => { data.ajustes.camBand = gBand.checked; save(); };
   ["gBpm", "gPer"].forEach(id => $("#" + id, el).onchange = () => idle());
   $("#cStart", el).onclick = startChallenge;
   const dur = $("#cDur", el); dur.value = String(data.ajustes.cambiosMin || 1);
@@ -366,6 +368,7 @@ async function startChallenge() {
   C.run = true; practiceStart("cambios"); C.t0 = a.currentTime + 3; C.listen = listen; C.min = mins(); C.dur = C.min * 60;
   $("#cDur", cel).disabled = true;
   C.autoTempo = C.mode === "guia" && $("#gAuto", cel).checked;
+  C.band = C.mode === "guia" && $("#gBand", cel).checked;
   Object.assign(C, C.mode === "guia" ? guiaTempo() : {});
   C.next = C.t0; C.k = 0; C.auto = 0; C.lastWarn = 0;
   [0, 1, 2].forEach(i => A.beep(800, .07, a.currentTime + i));
@@ -400,7 +403,18 @@ function tick() {
   }
   const el = now - C.t0, left = Math.max(0, C.dur - el);
   if (C.mode === "guia") {
-    while (C.next < now + .12 && C.next < C.t0 + C.dur) { A.click(C.k % C.per === 0, C.next); C.next += 60 / C.bpm; C.k++; }
+    while (C.next < now + .12 && C.next < C.t0 + C.dur) {
+      if (C.band) {
+        const segIdx = Math.floor(C.k / C.per), curN = segIdx % 2 === 0 ? A_() : B_(), nxN = segIdx % 2 === 0 ? B_() : A_();
+        const chordRoot = nm => { const ch = CHORDS[nm]; if (!ch) return 40; for (let i = 0; i < 6; i++) if (ch.f[i] !== "x") return A.TUNING[i] + parseInt(ch.f[i], 10); return 40; };
+        const beat = C.k % 4, bar = Math.floor(C.k / 4), hb = 30 / C.bpm;
+        A.playBandSlot("pop", chordRoot(curN), beat * 2, 2, C.next, hb, .62, { drums: true, bass: true, nextRoot: chordRoot(nxN), isSectionStart: C.k % (C.per * 4) === 0, isFillBar: bar % 4 === 3 });
+        A.playBandSlot("pop", chordRoot(curN), beat * 2 + 1, 2, C.next + hb, hb, .62, { drums: true, bass: false, isFillBar: bar % 4 === 3 });
+      } else {
+        A.click(C.k % C.per === 0, C.next);
+      }
+      C.next += 60 / C.bpm; C.k++;
+    }
     const idx = Math.floor(Math.floor(el / (60 / C.bpm)) / C.per);
     const cur = idx % 2 === 0 ? A_() : B_(), nx = idx % 2 === 0 ? B_() : A_();
     lab.textContent = `Quedan ${fmt(left)}${left < 60 ? " s" : ""}`;

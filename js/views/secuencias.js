@@ -139,8 +139,10 @@ function resolveTone(cfg, q, song, chordName = "") {
   if (cfg.tone && cfg.tone !== "auto") return cfg.tone;
   const cat = song?.cat || "";
   const st = q?.rasgueo || song?.rasgueo || "";
-  if (chordName.endsWith("5") || (q?.acordes || []).some(a => a.c.endsWith("5")) || cat === "metal" || st === "galope" || st === "rapido") return "crunch";
-  if (cat === "rock80" || cat === "espanol" || cat === "reggae" || st.startsWith("funk") || st === "reggae" || st === "ska") return "limpia";
+  if (cat === "metal" || st === "galope" || st === "rapido") return "metal";
+  if (chordName.endsWith("5") || (q?.acordes || []).some(a => a.c.endsWith("5")) || st === "rock8") return "crunch";
+  if (cat === "rock80" || cat === "pop") return "chorus";
+  if (cat === "espanol" || cat === "reggae" || st.startsWith("funk") || st === "reggae" || st === "ska") return "limpia";
   return "acustica";
 }
 function chordMidisOf(name, shift = 0) {
@@ -264,6 +266,7 @@ export function mountSecuencias(container) {
       <div class="label" id="sqResLabel"></div>
       <div class="row"><div class="stepper"><button class="icon-btn" id="sqMinus" aria-label="Uno menos">−</button><input type="number" id="sqResN" min="0" max="400" value="0" aria-label="Cambios limpios"><button class="icon-btn" id="sqPlus" aria-label="Uno más">+</button></div>
       <button class="btn primary" id="sqSave">Guardar</button><button class="btn" id="sqDrop">Descartar</button></div>
+      <div id="sqResDiag" class="row between" style="margin-top:8px;gap:8px" hidden></div>
     </div>
     <div class="lprog" id="sqLearnProg" hidden></div>
     <div id="sqBig"></div>
@@ -450,9 +453,7 @@ function openBandMixer() {
       <label class="field">Tono del sonido guía
         <select id="bmTone">
           <option value="auto" ${cfg.tone === "auto" ? "selected" : ""}>Automático según canción</option>
-          <option value="acustica" ${cfg.tone === "acustica" ? "selected" : ""}>Guitarra acústica</option>
-          <option value="limpia" ${cfg.tone === "limpia" ? "selected" : ""}>Eléctrica limpia</option>
-          <option value="crunch" ${cfg.tone === "crunch" ? "selected" : ""}>Rock / distorsión (crunch)</option>
+          ${A.AMP_PRESETS.map(p => `<option value="${p.id}" ${cfg.tone === p.id ? "selected" : ""}>${esc(p.label)}</option>`).join("")}
         </select>
       </label>
     </div>
@@ -734,6 +735,27 @@ function finish(played = null) {
     rl.textContent = `El micrófono escuchó ${Math.min(ok, exp)} de ${exp} cambios limpios y a tiempo a ${P.bpm} BPM. Corrige el número si hace falta.`;
   } else { rn.value = exp; rl.textContent = `Hubo ${exp} cambios a ${P.bpm} BPM. ¿Cuántos salieron limpios y a tiempo?`; }
   if (P.partial != null) rl.textContent = `Ronda detenida a los ${Math.floor(P.partial / 60)}:${String(Math.floor(P.partial % 60)).padStart(2, "0")}. ` + rl.textContent;
+  const diag = $("#sqResDiag", el);
+  if (diag) {
+    diag.hidden = true; diag.innerHTML = "";
+    if (P.listen && P.results.length) {
+      const byPair = new Map();
+      for (const r of P.results) {
+        const k = `${r.from}|${r.to}`, v = byPair.get(k) || { from: r.from, to: r.to, ok: 0, tot: 0 };
+        v.tot++; if (r.ok) v.ok++; byPair.set(k, v);
+      }
+      const worst = [...byPair.values()].filter(v => v.ok < v.tot).sort((a, b) => (a.ok / a.tot) - (b.ok / b.tot) || (b.tot - b.ok) - (a.tot - a.ok))[0];
+      if (worst) {
+        diag.hidden = false;
+        diag.innerHTML = `<span class="note">El cambio que más falló en esta ronda: <b>${esc(worst.from)} → ${esc(worst.to)}</b> (${worst.ok}/${worst.tot} limpios)</span>
+          <button class="btn small" id="sqFixPair">Practicar ${esc(worst.from)} ↔ ${esc(worst.to)}</button>`;
+        $("#sqFixPair", diag).onclick = () => {
+          $("#sqResult", el).hidden = true;
+          window.dispatchEvent(new CustomEvent("riff:go", { detail: { view: "practicar", opts: { tab: "cambios", pair: [worst.from, worst.to], mode: "guia" } } }));
+        };
+      }
+    }
+  }
   $("#sqResult", el).hidden = false;
 }
 function saveRound() {

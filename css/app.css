@@ -1037,3 +1037,22 @@ select optgroup{font-weight:700;color:var(--muted)}
 .wx-meta b{font-family:var(--display);font-size:1.15rem}
 .wx-secs{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:3px;font-size:.9rem}
 .tbdesktop{padding:10px 12px;border-radius:12px;border:1px solid rgba(242,163,58,.4);background:rgba(242,163,58,.08);margin-bottom:10px}
+
+/* v5.1 · Guías púa/dedos, Rampa, Jam Escucha y repite, Slowdowner A–B */
+#tbRamp.on{border-color:rgba(242,163,58,.6);color:var(--accent);background:var(--soft)}
+.tbguides{border-color:rgba(242,163,58,.35);color:var(--accent);font-family:var(--mono);font-size:.78rem}
+.jam-cr-banner{padding:8px 12px;border-radius:10px;font-weight:700;font-size:.92rem;border:1px solid var(--line)}
+.jam-cr-banner.listen{background:rgba(242,163,58,.14);border-color:rgba(242,163,58,.5);color:var(--accent)}
+.jam-cr-banner.reply{background:rgba(65,209,132,.14);border-color:rgba(65,209,132,.5);color:var(--good)}
+.sd-drop{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1.5px dashed var(--line);border-radius:12px;background:rgba(255,255,255,.03);cursor:pointer;transition:border-color .15s,background .15s}
+.sd-drop:hover,.sd-drop.over{border-color:var(--accent);background:rgba(242,163,58,.08)}
+.sd-drop > div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.sd-drop b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sd-bar-wrap{display:flex;flex-direction:column;gap:6px}
+.sd-track{position:relative;height:36px;border-radius:10px;background:rgba(255,255,255,.06);border:1px solid var(--line);cursor:pointer;overflow:hidden;touch-action:none}
+.sd-fill{position:absolute;inset:0 auto 0 0;width:0;background:rgba(255,255,255,.08);pointer-events:none}
+.sd-loop{position:absolute;top:0;bottom:0;background:rgba(242,163,58,.24);border-left:2px solid var(--accent);border-right:2px solid var(--accent);pointer-events:none}
+.sd-pin{position:absolute;top:3px;transform:translateX(-50%);padding:0 5px;border-radius:4px;font:800 .68rem var(--mono);background:var(--accent);color:var(--accent-ink);pointer-events:none}
+.sd-head{position:absolute;top:0;bottom:0;width:3px;transform:translateX(-50%);background:#fff;box-shadow:0 0 8px rgba(255,255,255,.8);pointer-events:none}
+.sd-presets{display:flex;flex-wrap:wrap;gap:6px}
+.sd-presets button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
