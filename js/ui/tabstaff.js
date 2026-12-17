@@ -362,6 +362,47 @@ export function fretMini(tab, cur, next, shape = null) {
   }
   return svg + "</svg>";
 }
+
+// Mástil completo de 15 trastes sincronizado en vivo (estilo Rocksmith / Guitar Pro 8):
+// muestra la nota actual en ámbar brillante (con dedo sugerido) y la siguiente en cian.
+export function fretFullNeck(tab, cur = [], next = [], fingers = null) {
+  const S = tab.cuerdas || 6, maxF = Math.max(15, ...[...(cur || []), ...(next || [])].map(n => n[1] || 0));
+  const frets = Math.min(22, maxF), L = 30, R = 10, T = 14, B = 22, H = 17;
+  const W = 640, fw = (W - L - R) / (frets + 1), height = T + (S - 1) * H + B;
+  const X = f => L + (f + .5) * fw;
+  let svg = `<svg viewBox="0 0 ${W} ${height}" class="fullneck-svg" role="img" aria-label="Mástil en vivo sincronizado con la tab">`;
+  svg += `<rect x="${L + fw}" y="${T - 3}" width="${frets * fw}" height="${(S - 1) * H + 6}" rx="4" fill="rgba(255,255,255,.03)"/>`;
+  for (let k = 0; k <= frets + 1; k++) {
+    const x = L + k * fw;
+    svg += `<line x1="${x}" y1="${T}" x2="${x}" y2="${T + (S - 1) * H}" stroke="${k === 1 ? "rgba(255,255,255,.8)" : "rgba(255,255,255,.18)"}" stroke-width="${k === 1 ? 3 : 1}"/>`;
+  }
+  for (let f = 0; f <= frets; f++) {
+    const x = X(f);
+    if ([3, 5, 7, 9, 15, 17, 19, 21].includes(f)) svg += `<circle cx="${x}" cy="${T + (S - 1) * H / 2}" r="3.2" fill="rgba(255,255,255,.14)"/>`;
+    if (f === 12) svg += `<circle cx="${x}" cy="${T + H * 1.2}" r="3.2" fill="rgba(255,255,255,.14)"/><circle cx="${x}" cy="${T + (S - 2.2) * H}" r="3.2" fill="rgba(255,255,255,.14)"/>`;
+    svg += `<text x="${x}" y="${height - 4}" text-anchor="middle" font-size="9.5" font-family="JetBrains Mono,monospace" fill="rgba(255,255,255,.45)">${f}</text>`;
+  }
+  for (let s = 0; s < S; s++) {
+    const y = T + s * H;
+    svg += `<line x1="${L}" y1="${y}" x2="${W - R}" y2="${y}" stroke="rgba(255,255,255,${.26 + s * .06})" stroke-width="${1 + s * .25}"/>`;
+    svg += `<text x="${L - 12}" y="${y + 3.5}" text-anchor="middle" font-size="10" font-weight="700" font-family="JetBrains Mono,monospace" fill="rgba(255,255,255,.5)">${stringName(tab.afin, s)}</text>`;
+  }
+  // Próxima nota (cian)
+  for (const n of next || []) {
+    if (n[3].includes("x") || (cur || []).some(c => c[0] === n[0] && c[1] === n[1])) continue;
+    const cx = X(n[1]), cy = T + n[0] * H;
+    svg += `<circle cx="${cx}" cy="${cy}" r="7.5" fill="rgba(95,180,255,.18)" stroke="#5fb4ff" stroke-width="1.8"/>`;
+  }
+  // Nota actual (ámbar brillante + traste o dedo)
+  (cur || []).forEach((n, idx) => {
+    if (n[3].includes("x")) return;
+    const cx = X(n[1]), cy = T + n[0] * H;
+    const fin = fingers?.[idx] || 0;
+    const midi = (tab.afin?.[n[0]] ?? 40) + n[1];
+    svg += `<g class="fb-note" data-midi="${midi}"><circle cx="${cx}" cy="${cy}" r="9" fill="#f2a33a" style="filter:drop-shadow(0 0 8px rgba(242,163,58,.9))"/><text x="${cx}" y="${cy + 3.4}" text-anchor="middle" font-size="9.5" font-weight="800" font-family="JetBrains Mono,monospace" fill="#1a1206">${fin > 0 ? "d" + fin : n[1]}</text></g>`;
+  });
+  return svg + "</svg>";
+}
 const NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 // Nombre de cada cuerda (con bemoles, como se nombran las afinaciones; la 1ª en "e" si es Mi)
 const FLATS = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];

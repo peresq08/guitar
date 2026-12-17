@@ -10,7 +10,8 @@ import { buildTabBacking, attachTextTabBacking } from "../tabs/banda.js";
 import { extractFromWebText } from "../tabs/extractor.js";
 import { isDesktop, listLocalTabs, fetchLocalTabBytes, saveLocalTab } from "../desktop.js";
 import { loadAlphaTab, readScore, listTracks, guessTrack, trackToTab, tuningLabel, tracksForBacking, fixTabTexts, fixText } from "../tabs/gp.js";
-import { TabStaff, fretMini, noteName, pcName, stringName, renderFullTab, computeGuides } from "../ui/tabstaff.js";
+import { TabStaff, fretMini, fretFullNeck, noteName, pcName, stringName, renderFullTab, computeGuides } from "../ui/tabstaff.js";
+import { openComposer } from "../ui/composer.js";
 import { findShapes, shapeHint } from "../tabs/formas.js";
 import { savePistas, loadPista, deletePistas } from "../tabs/pistas.js";
 import { Feedback, swapText } from "../ui/highway.js";
@@ -69,14 +70,17 @@ export function mountTabs(container) {
     <div class="deck-top">
       <select id="tbPick" aria-label="Elegir tab"></select>
       <button class="btn small" id="tbBrowse" title="Buscar tab o riff por banda, estilo y dificultad"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>Canciones</button>
+      <button class="btn small" id="tbCompBtn" title="Crear tu propia tab o riff visualmente y practicarlo">✍️ Crear Tab</button>
       <select id="tbSec" aria-label="Sección" style="flex:0 1 210px"></select>
       <button class="btn small" id="tbGoSeq" hidden title="Practicar los acordes de esta canción en Secuencias">Acordes ↗</button>
       <span id="tbBars" class="row" style="gap:6px" hidden><input type="number" id="tbA" min="1" aria-label="Desde el compás" style="width:70px"><span class="note">a</span><input type="number" id="tbB" min="1" aria-label="Hasta el compás" style="width:70px"></span>
     </div>
     <div id="tbStaffBox"><div class="tbtools">
       <button class="icon-btn tbtool" id="tbHome" aria-label="Volver al inicio de la sección" title="Volver al inicio de la sección"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5v14M19 5l-9 7 9 7z"/></svg></button>
+      <button class="icon-btn tbtool" id="tbNeckToggle" aria-label="Mostrar u ocultar mástil completo en vivo" title="Mástil en vivo (15 trastes)"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M7 6v12M12 6v12M17 6v12"/></svg></button>
       <button class="icon-btn tbtool" id="tbFull" aria-label="Ver la tab completa" title="Ver la tab completa"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 10h16M4 14h16M4 18h10"/></svg></button>
       </div></div>
+    <div id="tbFullNeck" class="fullneck-wrap" hidden></div>
     <div class="stage dstage tbstage" id="tbStage" aria-live="polite">
       <div class="meta">
         <span class="lab" id="tbLab">Listo</span>
@@ -114,6 +118,18 @@ export function mountTabs(container) {
   fb = new Feedback($("#tbStage", el));
   $("#tbPick", el).onchange = e => { stopAll(); data.ajustes.tabId = e.target.value; save(); render(); };
   $("#tbBrowse", el).onclick = () => { if (!L.run && !T.run) openTabBrowser(); };
+  $("#tbCompBtn", el).onclick = () => { if (!L.run && !T.run) openComposer(); };
+  $("#tbNeckToggle", el).onclick = () => {
+    data.ajustes.tabFullNeck = !data.ajustes.tabFullNeck;
+    save();
+    $("#tbNeckToggle", el).classList.toggle("on", !!data.ajustes.tabFullNeck);
+    $("#tbFullNeck", el).hidden = !data.ajustes.tabFullNeck;
+    show();
+  };
+  $("#tbFullNeck", el).onclick = e => {
+    const g = e.target.closest(".fb-note[data-midi]"); if (!g) return;
+    A.pluck(+g.dataset.midi, 0, .38, 1.1, { tone: tabTone(curTab()) });
+  };
   $("#tbGoSeq", el).onclick = () => {
     if (L.run || T.run) return;
     stopAll();
@@ -328,6 +344,16 @@ function show() {
     }
   }
   $("#tbFret", el).innerHTML = fretMini(t, e.n, nx && i < r.to ? nx.n : [], sh ? sh.shape : null);
+  const fnBox = $("#tbFullNeck", el);
+  if (fnBox) {
+    const on = !!data.ajustes.tabFullNeck;
+    fnBox.hidden = !on;
+    $("#tbNeckToggle", el)?.classList.toggle("on", on);
+    if (on) {
+      const gd = data.ajustes.tabGuides !== false ? computeGuides(t)[i] : null;
+      fnBox.innerHTML = fretFullNeck(t, e.n, nx && i < r.to ? nx.n : [], gd?.fingers || null);
+    }
+  }
   $("#tbSub", el).textContent = `Compás ${e.c + 1} · nota ${i - r.from + 1} de ${r.to - r.from + 1}${t.capo ? ` · cejilla ${t.capo}º` : ""}${isStd(t) ? "" : prog(t).afin === "std" ? " · tu guitarra en estándar" : " · afina " + tuningName(t).short}`;
 }
 function techText(fl) {

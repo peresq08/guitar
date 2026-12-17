@@ -9,6 +9,7 @@ import { mountMastil, stopMastil } from "./mastil.js";
 import { mountOido, stopOido } from "./oido.js";
 import { openSlowdowner } from "../ui/slowdowner.js";
 import { openMastery } from "../ui/mastery.js";
+import { openLooper } from "../ui/looper.js";
 
 let root, tab = "cambios";
 const sub = {};
@@ -268,7 +269,8 @@ function mountJam(el) {
   <div class="panel screen">
     <div class="row between" style="align-items:flex-start;gap:8px">
       <div><div class="label">Pista de acompañamiento</div><h2>Improvisa sobre una banda virtual</h2></div>
-      <div class="row" style="gap:6px;flex-wrap:nowrap">
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <button class="btn small" id="jLooperBtn" title="Looper de 4 pistas sincronizado con exportación WAV">🔁 Looper</button>
         <button class="btn small" id="jMasteryBtn" title="CAGED estilo Hendrix, Círculo de Quintas y Laboratorio de Bends">🎸 Academia</button>
         <button class="btn small ghost" id="jSlowBtn" title="Tocar sobre tu propio MP3/WAV con velocidad lenta y loop A–B">Audio A–B</button>
       </div>
@@ -323,6 +325,7 @@ function mountJam(el) {
   </div>
   </div>`;
   fillJamSongs();
+  $("#jLooperBtn", el).onclick = () => openLooper();
   $("#jMasteryBtn", el).onclick = () => openMastery("caged");
   $("#jSlowBtn", el).onclick = () => openSlowdowner();
   $("#jStyle", el).onchange = e => {

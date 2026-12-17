@@ -5,6 +5,7 @@ const PATS = Object.fromEntries(PATTERNS.map(p => [p.id, p.nombre]));
 import { LEVELS, goalDone, toggleGoal, currentLevel, levelProgress, CATS, DIFF, difficulty, EXTRA_GOALS, EXTRA_AREAS, extraProgress, dueReviews, isDueReview, markReviewed } from "../plan.js";
 import { tabForSong } from "../tabs/biblioteca.js";
 import { skillRadar, renderRadarSVG, guitaristProfile } from "../coach.js";
+import { COURSES, courseProgress, openCourses } from "../courses.js";
 
 let root;
 const ESTADOS = { pendiente: "Por aprender", practicando: "Practicando", dominada: "Dominada" };
@@ -38,6 +39,17 @@ function render() {
     <div class="radar-wrap">${renderRadarSVG(radar)}</div>
     <div class="row between"><div class="label">Logros (${prof.badgesDone}/${prof.badges.length})</div><span class="note">Promedio: ${radar.avg}/100</span></div>
     <div class="badge-grid">${prof.badges.map(b => `<div class="badge-item ${b.done ? "done" : ""}" title="${esc(b.desc)}"><span class="bi-ic">${b.icon}</span><div><b>${esc(b.name)}</b><small>${esc(b.desc)}</small></div></div>`).join("")}</div>
+  </div>
+
+  <div class="panel" id="cursosPanel">
+    <div class="row between"><div class="label">Cursos Guiados · De Cero a Hendrix</div><button class="btn small" id="pOpenCourses">Abrir cursos</button></div>
+    <div class="stack" style="gap:8px">${COURSES.map(c => {
+      const p = courseProgress(c);
+      return `<button type="button" class="cr-mini" data-pcurso="${c.id}">
+        <div class="row between"><b>${esc(c.title)}</b><span class="chip ${p.done === p.total ? "good" : ""}">${p.done}/${p.total}</span></div>
+        <div class="bar ${p.done === p.total ? "good" : ""}"><div style="width:${p.pct}%"></div></div>
+      </button>`;
+    }).join("")}</div>
   </div>
 
   <div class="panel">
@@ -231,6 +243,8 @@ function bindSongs(scope) {
 }
 function bind() {
   root.querySelectorAll("[data-goal]").forEach(b => b.onclick = () => toggleGoal(b.dataset.goal));
+  $("#pOpenCourses", root)?.addEventListener("click", () => openCourses());
+  root.querySelectorAll("[data-pcurso]").forEach(b => b.onclick = () => openCourses(b.dataset.pcurso));
   root.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { filt = b.dataset.f; render(); setTimeout(() => $("#repertorio", root).scrollIntoView({ block: "start" }), 0); });
   root.querySelectorAll("[data-d]").forEach(b => b.onclick = () => { difF = b.dataset.d; render(); setTimeout(() => $("#repertorio", root).scrollIntoView({ block: "start" }), 0); });
   $("#sCat", root).onchange = e => { catF = e.target.value; render(); setTimeout(() => $("#repertorio", root).scrollIntoView({ block: "start" }), 0); };

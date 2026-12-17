@@ -13,6 +13,10 @@ import * as progreso from "./views/progreso.js";
 import { openQuickJump } from "./ui/quickjump.js";
 import { openSlowdowner } from "./ui/slowdowner.js";
 import { openPedalboard } from "./ui/pedalboard.js";
+import { openMastery } from "./ui/mastery.js";
+import { openLooper } from "./ui/looper.js";
+import { openComposer } from "./ui/composer.js";
+import { openCourses } from "./courses.js";
 
 const VIEWS = { hoy, practicar, afinador, acordes, progreso };
 let current = "hoy";
@@ -38,6 +42,15 @@ export function go(view, opts = {}) {
   window.scrollTo({ top: 0 });
 }
 window.addEventListener("riff:go", e => go(e.detail.view, e.detail.opts || {}));
+window.addEventListener("riff:open-tool", e => {
+  const { tool, arg } = e.detail || {};
+  if (tool === "mastery") openMastery(arg || "caged");
+  else if (tool === "looper") openLooper();
+  else if (tool === "composer") openComposer();
+  else if (tool === "pedalboard") openPedalboard();
+  else if (tool === "slowdowner") openSlowdowner();
+  else if (tool === "courses") openCourses(arg || null);
+});
 
 $$(".tabbar button[data-view]").forEach(b => b.addEventListener("click", () => go(b.dataset.view)));
 

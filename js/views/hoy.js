@@ -2,6 +2,9 @@ import { data, save, logSession, bestFor, toast, esc, $, setRoutineRunning, dayK
 import { currentLevel, levelProgress, nextGoal, buildRoutine, LEVELS, EXTRA_GOALS, dueReviews, markReviewed } from "../plan.js";
 import { guitaristProfile, dailyCoachAction } from "../coach.js";
 import { openMastery } from "../ui/mastery.js";
+import { openCourses, totalCourseProgress } from "../courses.js";
+import { openLooper } from "../ui/looper.js";
+import { openComposer } from "../ui/composer.js";
 import { tabForSong } from "../tabs/biblioteca.js";
 import { diagram } from "../chords.js";
 import { chime, ctx, keepAwake } from "../audio.js";
@@ -74,7 +77,7 @@ function render() {
   const goalMin = data.ajustes.rutinaMin || 30;
   const tunedToday = data.ajustes.ultimoAfinado === dayKey(new Date());
   const reviews = dueReviews().slice(0, 3);
-  const prof = guitaristProfile(), coach = dailyCoachAction();
+  const prof = guitaristProfile(), coach = dailyCoachAction(), cProg = totalCourseProgress();
   root.innerHTML = `
   <div class="cols" style="--cols:minmax(0,1.55fr) minmax(0,1fr)">
   <div class="col">
@@ -123,8 +126,11 @@ function render() {
     </div>
     <div class="row" style="gap:8px">
       <button class="btn small primary" id="hCoachGo">${esc(coach.cta)}</button>
-      <button class="btn small" id="hMastery" title="CAGED estilo Hendrix, Círculo de Quintas y Laboratorio de Bends">🎸 Academia Maestra</button>
-      <button class="btn small" id="hWarmup" title="Ejercicio rápido de digitación para soltar los dedos">⚡ Calentamiento 2 min</button>
+      <button class="btn small" id="hCourses" title="4 cursos guiados desde cero hasta nivel Hendrix">🎓 Cursos (${cProg.done}/${cProg.total})</button>
+      <button class="btn small" id="hMastery" title="CAGED estilo Hendrix, Círculo de Quintas y Laboratorio de Bends">🎸 Academia</button>
+      <button class="btn small" id="hLooper" title="Graba 4 capas sincronizadas con batería y exporta en WAV">🔁 Looper</button>
+      <button class="btn small" id="hComp" title="Compón tus propios riffs en cuadrícula y practícalos">✍️ Crear Tab</button>
+      <button class="btn small" id="hWarmup" title="Ejercicio rápido de digitación para soltar los dedos">⚡ 2 min</button>
     </div>
   </div>
 
@@ -179,7 +185,10 @@ function bind() {
   $("#hTune", root).onclick = () => goTo("afinador");
   const coach = dailyCoachAction();
   $("#hCoachGo", root)?.addEventListener("click", () => goTo(coach.view, coach.opts || {}));
+  $("#hCourses", root)?.addEventListener("click", () => openCourses());
   $("#hMastery", root)?.addEventListener("click", () => openMastery("caged"));
+  $("#hLooper", root)?.addEventListener("click", () => openLooper());
+  $("#hComp", root)?.addEventListener("click", () => openComposer());
   $("#hWarmup", root)?.addEventListener("click", () => goTo("practicar", { tab: "tabs", tabId: "ej-cromatico", tabMode: "tempo" }));
   const b = R.blocks[R.i];
   $("#hTab", root)?.addEventListener("click", () => { const tb = tabForSong(b.song.titulo); if (tb) goTo("practicar", { tab: "tabs", tabId: tb.id }); });
