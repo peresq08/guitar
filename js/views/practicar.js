@@ -71,8 +71,8 @@ export function recLabel() {
 export const stopOthers = () => { stopMetro(); stopJam(); };
 window.addEventListener("riff:stop-audio", () => { stopMetro(); stopJam(); });
 
-/* =================== METRÓNOMO =================== */
-const M = { bpm: 80, run: false, beat: 0, sub: 0, bars: 0, next: 0, timer: null, meter: 4, subdiv: 1, taps: [] };
+/* =================== METRÓNOMO · RHYTHM LAB =================== */
+const M = { bpm: 80, run: false, beat: 0, sub: 0, bars: 0, next: 0, timer: null, meter: 4, subdiv: 1, taps: [], gap: "0", backbeat: false, mic: false, beatTimes: [], errs: [] };
 let mel;
 function mountMetro(el) {
   mel = el;
@@ -85,6 +85,7 @@ function mountMetro(el) {
       <button class="btn small" id="mTap">Tap</button>
     </div>
     <div class="beats" id="mBeats"></div>
+    <div class="jam-cr-banner listen" id="mGapBanner" hidden>🔇 Compás en silencio: ¡mantén el pulso interno!</div>
     <input type="range" id="mRange" min="30" max="250" value="80" aria-label="Tempo" style="width:100%;accent-color:var(--accent)">
     <div class="row" style="justify-content:center">
       <button class="btn" data-d="-5">−5</button><button class="btn" data-d="-1">−1</button><button class="btn" data-d="1">+1</button><button class="btn" data-d="5">+5</button>
@@ -97,6 +98,25 @@ function mountMetro(el) {
   </div>
   </div>
   <div class="col">
+  <div class="panel">
+    <div class="label">Rhythm Lab · Reloj interno y Groove</div>
+    <div class="grid2">
+      <label for="mGap">Metrónomo silencioso (Gap Click)
+        <select id="mGap">
+          <option value="0">Apagado (suena siempre)</option>
+          <option value="3-1">3 compases suena · 1 silencio</option>
+          <option value="2-2">2 compases suena · 2 silencio</option>
+          <option value="1-1">1 compás suena · 1 silencio</option>
+        </select>
+      </label>
+      <div class="stack" style="justify-content:center;gap:6px">
+        <label class="switch" title="Clic solo en los tiempos 2 y 4 (como el hi-hat de funk, blues y jazz)"><input type="checkbox" id="mBackbeat"> Backbeat (solo en 2 y 4)</label>
+        <label class="switch" title="Mide en milisegundos si tus ataques caen adelantados o atrasados"><input type="checkbox" id="mMicCheck"> Medir micro-timing (mic)</label>
+      </div>
+    </div>
+    <canvas id="mTimingCv" class="tuner-trace" width="420" height="62" aria-label="Histograma de micro-timing"></canvas>
+    <p class="note" id="mTimingInfo">Activa <b>Medir micro-timing</b> para ver si atacas en el bolsillo (±18 ms), adelantado o atrasado.</p>
+  </div>
   <div class="panel">
     <label class="switch"><input type="checkbox" id="mProg"> Modo progresivo: sube el tempo solo</label>
     <div class="grid2" id="mProgCfg">
@@ -114,10 +134,37 @@ function mountMetro(el) {
   $("#mRange", el).oninput = e => setBpm(+e.target.value);
   $("#mMeter", el).onchange = e => { M.meter = +e.target.value; beatsUI(); };
   $("#mSub", el).onchange = e => M.subdiv = +e.target.value;
+  $("#mGap", el).onchange = e => { M.gap = e.target.value; };
+  $("#mBackbeat", el).onchange = e => { M.backbeat = e.target.checked; };
+  $("#mMicCheck", el).onchange = e => { M.mic = e.target.checked; };
   $("#mTap", el).onclick = tapTempo;
   $("#mStart", el).onclick = toggleMetro;
   ["mProg", "pIni", "pMeta", "pPaso", "pComp"].forEach(id => $("#" + id, el).addEventListener("input", progInfo));
-  beatsUI(); progInfo();
+  beatsUI(); progInfo(); drawMetroTiming();
+}
+function drawMetroTiming() {
+  const cv = mel && $("#mTimingCv", mel); if (!cv) return;
+  const g = cv.getContext("2d"), w = cv.width, h = cv.height, mid = w / 2;
+  g.clearRect(0, 0, w, h);
+  const pocketW = (18 / 80) * (w / 2);
+  g.fillStyle = "rgba(65,209,132,.18)"; g.fillRect(mid - pocketW, 0, pocketW * 2, h);
+  g.strokeStyle = "rgba(255,255,255,.22)"; g.beginPath(); g.moveTo(mid, 0); g.lineTo(mid, h); g.stroke();
+  g.font = "600 9px JetBrains Mono,monospace"; g.fillStyle = "rgba(255,255,255,.45)";
+  g.textAlign = "left"; g.fillText("−80ms (antes)", 6, 12);
+  g.textAlign = "center"; g.fillStyle = "#41d184"; g.fillText("BOLSILLO", mid, 12);
+  g.textAlign = "right"; g.fillStyle = "rgba(255,255,255,.45)"; g.fillText("+80ms (tarde)", w - 6, 12);
+  M.errs.slice(-24).forEach((ms, i, arr) => {
+    const x = mid + (Math.max(-80, Math.min(80, ms)) / 80) * (w * .46);
+    const col = Math.abs(ms) <= 18 ? "#41d184" : Math.abs(ms) <= 38 ? "#f2a33a" : "#ff6a4a";
+    g.globalAlpha = .35 + .65 * ((i + 1) / arr.length);
+    g.fillStyle = col; g.beginPath(); g.arc(x, 22 + (i % 5) * 7, 3.6, 0, Math.PI * 2); g.fill();
+  });
+  g.globalAlpha = 1;
+}
+function isGapSilent(bar) {
+  if (!M.gap || M.gap === "0") return false;
+  const [on, off] = M.gap.split("-").map(Number);
+  return (bar % (on + off)) >= on;
 }
 function setBpm(v) { M.bpm = Math.min(250, Math.max(30, Math.round(v))); $("#mBpm", mel).textContent = M.bpm; $("#mRange", mel).value = M.bpm; }
 function beatsUI() {
@@ -139,10 +186,21 @@ function progInfo() {
 function schedule() {
   const a = A.ctx();
   while (M.next < a.currentTime + .12) {
-    const first = M.sub === 0, acc = M.beat === 0 && first;
-    if (first) A.click(acc, M.next); else A.beep(800, .025, M.next, .15);
-    if (first) { const b = M.beat, delay = Math.max(0, (M.next - a.currentTime) * 1000);
-      setTimeout(() => mel.querySelectorAll("#mBeats i").forEach((el, k) => el.classList.toggle("on", k === b)), delay); }
+    const first = M.sub === 0, acc = M.beat === 0 && first, silent = isGapSilent(M.bars);
+    const backOk = !M.backbeat || M.meter !== 4 || M.beat === 1 || M.beat === 3;
+    if (!silent && backOk) {
+      if (first) A.click(M.backbeat ? true : acc, M.next);
+      else A.beep(800, .025, M.next, .15);
+    }
+    if (first) {
+      M.beatTimes.push(M.next); if (M.beatTimes.length > 32) M.beatTimes.shift();
+      const b = M.beat, isSil = silent, delay = Math.max(0, (M.next - a.currentTime) * 1000);
+      setTimeout(() => {
+        if (!M.run) return;
+        mel.querySelectorAll("#mBeats i").forEach((el, k) => el.classList.toggle("on", k === b));
+        const gb = $("#mGapBanner", mel); if (gb) gb.hidden = !isSil;
+      }, delay);
+    }
     const beatLen = M.meter === 6 ? 60 / M.bpm / 2 : 60 / M.bpm, subs = M.meter === 6 ? 1 : M.subdiv;
     M.next += beatLen / subs; M.sub = (M.sub + 1) % subs;
     if (M.sub === 0) {
@@ -151,12 +209,33 @@ function schedule() {
     }
   }
 }
-function toggleMetro() {
+async function toggleMetro() {
   const a = A.ctx(); if (!a) return;
-  if (M.run) { practiceEnd("metro", "metronomo"); M.run = false; clearInterval(M.timer); A.keepAwake(false); $("#mStart", mel).textContent = "Iniciar"; mel.querySelectorAll("#mBeats i").forEach(e => e.classList.remove("on")); progInfo(); return; }
+  if (M.run) {
+    practiceEnd("metro", "metronomo"); M.run = false; clearInterval(M.timer); A.stopOnsets(); A.keepAwake(false);
+    $("#mStart", mel).textContent = "Iniciar"; $("#mGapBanner", mel).hidden = true;
+    mel.querySelectorAll("#mBeats i").forEach(e => e.classList.remove("on")); progInfo(); return;
+  }
   if ($("#mProg", mel).checked) setBpm(pcfg().ini);
   stopJam(); window.dispatchEvent(new Event("riff:stop-seq")); window.dispatchEvent(new Event("riff:stop-rasgueo")); window.dispatchEvent(new Event("riff:stop-cambios"));
-  Object.assign(M, { run: true, beat: 0, sub: 0, bars: 0, next: a.currentTime + .06 });
+  Object.assign(M, { run: true, beat: 0, sub: 0, bars: 0, next: a.currentTime + .06, beatTimes: [], errs: [] });
+  if (M.mic && (await A.micOn())) {
+    const lat = data.ajustes.latenciaMic ?? .05;
+    A.startOnsets(ot => {
+      if (!M.run || !M.beatTimes.length) return;
+      const oc = ot - lat;
+      let best = 99;
+      for (const bt of M.beatTimes) { const d = oc - bt; if (Math.abs(d) < Math.abs(best)) best = d; }
+      if (Math.abs(best) <= .12) {
+        M.errs.push(Math.round(best * 1000)); if (M.errs.length > 30) M.errs.shift();
+        drawMetroTiming();
+        const avg = Math.round(M.errs.reduce((s, x) => s + x, 0) / M.errs.length);
+        const pk = Math.round(M.errs.filter(x => Math.abs(x) <= 18).length / M.errs.length * 100);
+        $("#mTimingInfo", mel).innerHTML = `En el bolsillo (±18 ms): <b>${pk}%</b> · Promedio: <b>${avg >= 0 ? "+" : ""}${avg} ms</b>`;
+      }
+    });
+  }
+  drawMetroTiming();
   M.timer = setInterval(schedule, 25); A.keepAwake(true); practiceStart("metro"); $("#mStart", mel).textContent = "Detener"; progInfo();
 }
 function stopMetro() { if (M.run) toggleMetro(); }

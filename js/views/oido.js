@@ -2,13 +2,13 @@
 // 1) Cualidad de acordes (Mayor, Menor, 7ª, Power chord)
 // 2) Intervalos en trastes (con referencia musical)
 // 3) Progresiones reales de canciones
-import { data, save, esc, practiceStart, practiceEnd, $ } from "../store.js";
-import { CHORDS, NOTES } from "../chords.js";
+import { data, save, esc, toast, practiceStart, practiceEnd, $ } from "../store.js";
+import { CHORDS, NOTES, fretboard } from "../chords.js";
 import * as A from "../audio.js";
 import { Feedback, swapText } from "../ui/highway.js";
 
 let el, fb;
-const O = { mode: "calidad", q: null, answered: false, streak: 0, sessionOk: 0, sessionTot: 0, started: false };
+const O = { mode: "calidad", q: null, answered: false, streak: 0, sessionOk: 0, sessionTot: 0, started: false, micIv: null, micOn: false, melPos: 0, hintLvl: 0 };
 
 const QUALITIES = [
   { id: "M", label: "Mayor", suffix: "", hint: "Sonido abierto, estable y luminoso." },
@@ -71,6 +71,26 @@ function makeQuestion(mode) {
       },
     };
   }
+  if (mode === "melodia") {
+    // Frase musical de 4 notas en pentatónica de La menor (Caja 1, trastes 5–8) para sacar de oído en la guitarra
+    const pool = [57, 60, 62, 64, 67, 69]; // A3, C4, D4, E4, G4, A4
+    const seq = [57];
+    for (let k = 1; k < 4; k++) seq.push(pick(pool.filter(m => m !== seq[k - 1])));
+    return {
+      mode,
+      seq,
+      answer: "melodia",
+      prompt: "Saca esta melodía de 4 notas en tu guitarra (La menor, trastes 5–8)",
+      reveal: seq.map(m => NOTES[m % 12]).join(" – "),
+      explain: "Sacar frases cortas de oído sin mirar la tab es la forma más rápida de conectar tu oído con el mástil.",
+      options: [],
+      play: () => {
+        const a = A.ctx(); if (!a) return;
+        const t = a.currentTime + .05;
+        seq.forEach((m, k) => A.pluck(m, t + k * .48, .38, .9, { tone: "limpia" }));
+      },
+    };
+  }
   const pr = pick(PROGS);
   const chords = pick(pr.sets);
   return {
@@ -100,6 +120,7 @@ export function mountOido(container) {
         <button role="radio" data-om="calidad">Cualidad</button>
         <button role="radio" data-om="intervalos">Intervalos</button>
         <button role="radio" data-om="progresiones">Progresiones</button>
+        <button role="radio" data-om="melodia">Sacar melodía</button>
       </div>
     </div>
     <div class="stage dstage" id="oiStage" aria-live="polite" style="min-height:145px">
@@ -108,6 +129,16 @@ export function mountOido(container) {
         <div class="now"><span class="chordnow" id="oiTitle" style="font-size:2.6rem">?</span></div>
         <span class="sub" id="oiSub">Pulsa Escuchar y elige lo que oyes.</span>
       </div>
+    </div>
+    <div id="oiMelBox" class="stack" style="gap:8px" hidden>
+      <div class="row between" style="gap:8px;flex-wrap:wrap">
+        <span class="note" id="oiMelProg">Nota 1 de 4</span>
+        <div class="row" style="gap:6px">
+          <button class="btn small" id="oiMelHint">💡 Pista</button>
+          <button class="btn small" id="oiMelMic">🎤 Escuchar mi guitarra</button>
+        </div>
+      </div>
+      <div class="fret-wrap" id="oiMelFret"></div>
     </div>
     <div class="ear-opts" id="oiOpts"></div>
     <div class="deck-ctl">
@@ -136,16 +167,74 @@ export function mountOido(container) {
     O.q.play();
   };
   $("#oiNext", el).onclick = () => nextQuestion(true);
+  $("#oiMelHint", el).onclick = () => {
+    if (!O.q || O.q.mode !== "melodia") return;
+    O.hintLvl = Math.min(2, O.hintLvl + 1);
+    render();
+  };
+  $("#oiMelMic", el).onclick = toggleMelMic;
+  $("#oiMelFret", el).onclick = e => {
+    const g = e.target.closest(".fb-note[data-midi]"); if (!g || O.answered) return;
+    const m = +g.dataset.midi;
+    A.pluck(m, 0, .38, .9, { tone: "limpia" });
+    checkMelNote(m);
+  };
   nextQuestion(false);
 }
 
+function stopMelMic() {
+  O.micOn = false;
+  if (O.micIv) { clearInterval(O.micIv); O.micIv = null; }
+  const b = el && $("#oiMelMic", el);
+  if (b) { b.textContent = "🎤 Escuchar mi guitarra"; b.classList.remove("primary"); }
+}
+async function toggleMelMic() {
+  if (O.micOn) { stopMelMic(); return; }
+  if (!(await A.micOn())) { toast(A.mic.error || "Sin micrófono"); return; }
+  O.micOn = true;
+  const b = $("#oiMelMic", el);
+  b.textContent = "🎤 Escuchando…"; b.classList.add("primary");
+  let lastHit = 0;
+  O.micIv = setInterval(() => {
+    if (!O.micOn || O.answered || O.q?.mode !== "melodia") return;
+    if (performance.now() - lastHit < 420) return;
+    const p = A.pitch({ minF: 80, maxF: 1200 });
+    if (!p.f || p.clarity < .82) return;
+    const midi = Math.round(69 + 12 * Math.log2(p.f / 440));
+    const target = O.q.seq[O.melPos];
+    if (Math.abs((midi % 12) - (target % 12)) === 0) {
+      lastHit = performance.now();
+      checkMelNote(target);
+    }
+  }, 55);
+}
+function checkMelNote(midi) {
+  if (O.answered || !O.q || O.q.mode !== "melodia") return;
+  const target = O.q.seq[O.melPos];
+  if ((midi % 12) === (target % 12)) {
+    O.melPos++;
+    fb.show("ok");
+    if (O.melPos >= O.q.seq.length) {
+      stopMelMic();
+      answer("melodia");
+    } else render();
+  } else {
+    fb.show("wrong");
+    toast(`Tocaste ${NOTES[midi % 12]} — vuelve a escuchar la frase`);
+  }
+}
+
 export function stopOido() {
+  stopMelMic();
   if (O.started) { O.started = false; practiceEnd("oido"); }
 }
 
 function nextQuestion(autoplay) {
+  stopMelMic();
   O.q = makeQuestion(O.mode);
   O.answered = false;
+  O.melPos = 0;
+  O.hintLvl = 0;
   fb?.reset();
   render();
   if (autoplay) {
@@ -186,12 +275,26 @@ function render(chosen = null) {
   $("#oiPlay", el).toggleAttribute("data-primary", !O.answered);
   $("#oiNext", el).toggleAttribute("data-primary", O.answered);
 
-  const box = $("#oiOpts", el);
-  box.innerHTML = O.q.options.map(o => {
-    const cls = !O.answered ? "" : o.id === O.q.answer ? "ok" : o.id === chosen ? "wrong" : "";
-    return `<button class="btn ear-opt ${cls}" data-ans="${esc(o.id)}" ${O.answered ? "disabled" : ""}>${esc(o.label)}</button>`;
-  }).join("");
-  box.querySelectorAll("[data-ans]").forEach(b => b.onclick = () => answer(b.dataset.ans));
+  const isMel = O.q.mode === "melodia";
+  $("#oiMelBox", el).hidden = !isMel;
+  $("#oiOpts", el).hidden = isMel;
+  if (isMel) {
+    const seq = O.q.seq;
+    const solved = seq.slice(0, O.melPos).map(m => NOTES[m % 12]).join(" – ");
+    const dots = seq.map((m, i) => i < O.melPos ? NOTES[m % 12] : (O.hintLvl >= 2 || (O.hintLvl === 1 && i === O.melPos) ? `(${NOTES[m % 12]})` : "?")).join("  ·  ");
+    swapText($("#oiTitle", el), O.answered ? O.q.reveal : dots);
+    $("#oiSub", el).textContent = O.answered ? O.q.explain : "Toca cada nota en tu guitarra (con micrófono) o haz clic en el diapasón.";
+    $("#oiMelProg", el).textContent = O.answered ? "¡Frase completa sacada de oído!" : `Encontradas ${O.melPos} de ${seq.length}${solved ? " (" + solved + ")" : ""}`;
+    const hl = O.hintLvl >= 1 && !O.answered ? new Set([seq[O.melPos] % 12]) : null;
+    $("#oiMelFret", el).innerHTML = fretboard({ root: 9, intervals: [0, 3, 5, 7, 10], from: 4, to: 9, highlight: hl });
+  } else {
+    const box = $("#oiOpts", el);
+    box.innerHTML = O.q.options.map(o => {
+      const cls = !O.answered ? "" : o.id === O.q.answer ? "ok" : o.id === chosen ? "wrong" : "";
+      return `<button class="btn ear-opt ${cls}" data-ans="${esc(o.id)}" ${O.answered ? "disabled" : ""}>${esc(o.label)}</button>`;
+    }).join("");
+    box.querySelectorAll("[data-ans]").forEach(b => b.onclick = () => answer(b.dataset.ans));
+  }
 
   const st = stats(), pct = st.intentos ? Math.round(st.aciertos / st.intentos * 100) : 0;
   $("#oiStats", el).innerHTML = `

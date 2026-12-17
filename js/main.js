@@ -16,6 +16,8 @@ import { openPedalboard } from "./ui/pedalboard.js";
 import { openMastery } from "./ui/mastery.js";
 import { openLooper } from "./ui/looper.js";
 import { openComposer } from "./ui/composer.js";
+import { openLicks } from "./ui/licks.js";
+import { openStudioHub } from "./ui/studiohub.js";
 import { openCourses } from "./courses.js";
 
 const VIEWS = { hoy, practicar, afinador, acordes, progreso };
@@ -49,6 +51,8 @@ window.addEventListener("riff:open-tool", e => {
   else if (tool === "composer") openComposer();
   else if (tool === "pedalboard") openPedalboard();
   else if (tool === "slowdowner") openSlowdowner();
+  else if (tool === "licks") openLicks();
+  else if (tool === "studio") openStudioHub();
   else if (tool === "courses") openCourses(arg || null);
 });
 
@@ -79,6 +83,7 @@ $("#tgPedal").onclick = () => openPedalboard();
 $("#tgSide").onclick = () => setSideHidden(!root.classList.contains("side-hidden"));
 $("#tgFocus").onclick = () => setFocus(true);
 $("#focusExit").onclick = () => setFocus(false);
+$("#studioBtn").onclick = () => openStudioHub();
 $("#quickBtn").onclick = () => openQuickJump();
 document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && root.classList.contains("focus")) setFocus(false); });
 setNavMini(pref("riff-nav-mini") === "1"); setSideHidden(pref("riff-side-hidden") === "1");
@@ -94,6 +99,16 @@ document.addEventListener("keydown", e => {
   if (/^[1-5]$/.test(e.key)) { go(order[+e.key - 1]); e.preventDefault(); return; }
   if ((e.key === "r" || e.key === "R") && current === "practicar") { isRecording() ? stopRecording() : startRecording(recLabel()); e.preventDefault(); return; }
   if ((e.key === "f" || e.key === "F") && current === "practicar") { setFocus(!root.classList.contains("focus")); e.preventDefault(); return; }
+  if (!document.querySelector(".sheet-wrap")) {
+    const k = e.key.toLowerCase();
+    if (k === "p") { openPedalboard(); e.preventDefault(); return; }
+    if (k === "l") { openLooper(); e.preventDefault(); return; }
+    if (k === "a") { openMastery("caged"); e.preventDefault(); return; }
+    if (k === "k") { openLicks(); e.preventDefault(); return; }
+    if (k === "c") { openCourses(); e.preventDefault(); return; }
+    if (k === "e") { openComposer(); e.preventDefault(); return; }
+    if (k === "w") { openSlowdowner(); e.preventDefault(); return; }
+  }
   if (e.key === "Escape" && root.classList.contains("focus") && !document.querySelector(".sheet-wrap")) { setFocus(false); return; }
   if (e.code === "Space" && !(tag === "BUTTON" || tag === "A" || tag === "SUMMARY")) {
     const btn = [...document.querySelectorAll("#v-" + current + " [data-primary]")].find(b => b.offsetParent !== null && !b.disabled);

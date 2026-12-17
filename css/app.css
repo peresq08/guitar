@@ -1209,3 +1209,37 @@ select optgroup{font-weight:700;color:var(--muted)}
 .cr-info small{font-size:.8rem;color:var(--muted)}
 .cr-mini{display:flex;flex-direction:column;gap:6px;width:100%;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);text-align:left;cursor:pointer;transition:border-color .14s}
 .cr-mini:hover{border-color:var(--accent)}
+
+/* =====================================================================
+   v9.0 · Pedalera v2 (6 pedales), 30 Licks, Rango S/A/B/C, Gym y Hub Estudio
+   ===================================================================== */
+.pb-pedal.wah{border-top:3px solid #c18bff}
+.pb-pedal.wah .pb-led.on{background:#c18bff;box-shadow:0 0 9px #c18bff}
+.pb-pedal.trem{border-top:3px solid #35d0c8}
+.pb-pedal.trem .pb-led.on{background:#35d0c8;box-shadow:0 0 9px #35d0c8}
+
+.lk-list{display:flex;flex-direction:column;gap:8px;max-height:54vh;overflow-y:auto;padding-right:4px}
+.lk-card{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--panel2)}
+.lk-ascii{margin:0;padding:8px 10px;border-radius:8px;background:#0c1117;border:1px solid var(--line);color:#e8edf2;font:600 .78rem/1.35 var(--mono);overflow-x:auto}
+
+.grade-pill{display:inline-flex;align-items:center;padding:2px 8px;border-radius:99px;font:800 .8rem var(--mono);margin-right:6px;vertical-align:middle}
+.grade-pill.g-S{background:#f2a33a;color:#1a1206;box-shadow:0 0 10px rgba(242,163,58,.6)}
+.grade-pill.g-A{background:#41d184;color:#0e1c14}
+.grade-pill.g-B{background:#4ea6ff;color:#0c1826}
+.grade-pill.g-C{background:var(--line);color:var(--ink)}
+
+.gym-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+@media (max-width:520px){ .gym-grid{grid-template-columns:1fr} }
+.gym-card{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:11px;border:1px solid var(--line);background:var(--panel2);text-align:left;cursor:pointer;transition:border-color .14s,background .14s}
+.gym-card:hover{border-color:var(--accent);background:var(--soft)}
+.gym-ic{font-size:1.3rem;line-height:1;flex:0 0 auto}
+.gym-card b{display:block;font-size:.88rem;line-height:1.15}
+.gym-card small{display:block;font-size:.75rem;color:var(--muted);line-height:1.2}
+
+.hub-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.hub-card{display:flex;flex-direction:column;gap:5px;padding:12px 14px;border-radius:13px;border:1px solid var(--line);background:var(--panel2);text-align:left;cursor:pointer;transition:border-color .14s,background .14s,transform .08s}
+.hub-card:hover{border-color:var(--accent);background:var(--soft);transform:translateY(-1px)}
+.hub-ic{font-size:1.45rem;line-height:1}
+.hub-card kbd{font-family:var(--mono);font-size:.74rem;padding:2px 6px;border-radius:5px;border:1px solid var(--line);color:var(--accent);background:var(--panel)}
+.hub-card b{font-size:.96rem;line-height:1.15}
+.hub-card small{font-size:.79rem;color:var(--muted);line-height:1.3}

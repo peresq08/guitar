@@ -59,6 +59,19 @@ export function openPedalboard() {
         <p class="note">Se sincroniza automáticamente al tempo en Jam y en los punteos solistas.</p>
       </div>
 
+      <div class="pb-pedal wah">
+        <div class="pb-head"><span class="pb-led ${fx0.wahOn ? "on" : ""}" id="pbWahLed"></span><b>AUTO-WAH VOODOO</b><label class="switch" style="margin-left:auto;font-size:.8rem"><input type="checkbox" id="pbWahOn" ${fx0.wahOn ? "checked" : ""}> ON</label></div>
+        <label class="pb-knob"><span>Velocidad</span><input type="range" id="pbWahRate" min="0.4" max="5" step="0.2" value="${fx0.wahRate ?? 1.8}"><b id="pbWahRateV">${(fx0.wahRate ?? 1.8).toFixed(1)} Hz</b></label>
+        <p class="note">Filtro resonante estilo Hendrix / funk sobre todas las guitarras.</p>
+      </div>
+
+      <div class="pb-pedal trem">
+        <div class="pb-head"><span class="pb-led ${fx0.tremOn ? "on" : ""}" id="pbTremLed"></span><b>TREMOLO + CAB 4×12</b><label class="switch" style="margin-left:auto;font-size:.8rem"><input type="checkbox" id="pbTremOn" ${fx0.tremOn ? "checked" : ""}> ON</label></div>
+        <label class="pb-knob"><span>Pulso</span><input type="range" id="pbTremRate" min="1.5" max="10" step="0.3" value="${fx0.tremRate ?? 4.5}"><b id="pbTremRateV">${(fx0.tremRate ?? 4.5).toFixed(1)} Hz</b></label>
+        <label class="pb-knob"><span>Profundidad</span><input type="range" id="pbTremDepth" min="0.1" max="0.9" step="0.05" value="${fx0.tremDepth ?? .45}"><b id="pbTremDepthV">${Math.round((fx0.tremDepth ?? .45) * 100)}%</b></label>
+        <label class="switch" style="font-size:.82rem"><input type="checkbox" id="pbCabOn" ${fx0.cabOn !== false ? "checked" : ""}> Gabinete 4×12 IR (convolución Celestion/SM57)</label>
+      </div>
+
       <div class="pb-pedal live">
         <div class="pb-head"><span class="pb-led ${A.isLiveAmpOn() ? "on" : ""}" id="pbLiveLed"></span><b>AMPLI EN VIVO</b><small>Guitarra real</small></div>
         <p class="note">Escucha tu guitarra eléctrica o interfaz pasando por los efectos. <b>Usa audífonos</b> para evitar acople.</p>
@@ -91,6 +104,12 @@ export function openPedalboard() {
     $("#pbDlyMix", body).value = fx.delayMix ?? .65; $("#pbDlyMixV", body).textContent = `${Math.round((fx.delayMix ?? .65) * 100)}%`;
     $("#pbDlyLed", body).classList.toggle("on", (fx.delayMix ?? .65) > .02);
     $("#pbDlyFb", body).value = fx.delayFb ?? .26; $("#pbDlyFbV", body).textContent = `${Math.round((fx.delayFb ?? .26) * 100)}%`;
+    $("#pbWahOn", body).checked = !!fx.wahOn; $("#pbWahLed", body).classList.toggle("on", !!fx.wahOn);
+    $("#pbWahRate", body).value = fx.wahRate ?? 1.8; $("#pbWahRateV", body).textContent = `${(fx.wahRate ?? 1.8).toFixed(1)} Hz`;
+    $("#pbTremOn", body).checked = !!fx.tremOn; $("#pbTremLed", body).classList.toggle("on", !!fx.tremOn);
+    $("#pbTremRate", body).value = fx.tremRate ?? 4.5; $("#pbTremRateV", body).textContent = `${(fx.tremRate ?? 4.5).toFixed(1)} Hz`;
+    $("#pbTremDepth", body).value = fx.tremDepth ?? .45; $("#pbTremDepthV", body).textContent = `${Math.round((fx.tremDepth ?? .45) * 100)}%`;
+    $("#pbCabOn", body).checked = fx.cabOn !== false;
     body.querySelectorAll("[data-pre]").forEach(b => b.classList.toggle("primary", b.dataset.pre === fx.id));
   };
 
@@ -119,6 +138,12 @@ export function openPedalboard() {
   bindFx("#pbRev", "reverb");
   bindFx("#pbDlyMix", "delayMix");
   bindFx("#pbDlyFb", "delayFb");
+  bindFx("#pbWahOn", "wahOn");
+  bindFx("#pbWahRate", "wahRate");
+  bindFx("#pbTremOn", "tremOn");
+  bindFx("#pbTremRate", "tremRate");
+  bindFx("#pbTremDepth", "tremDepth");
+  bindFx("#pbCabOn", "cabOn");
 
   const paintLive = () => {
     const on = A.isLiveAmpOn();

@@ -42,18 +42,44 @@ function distortionCurve(amount = 4.2) {
 }
 
 export const STUDIO_PRESETS = [
-  { id: "studio", name: "Estudio Balanceado", eqLow: 0, eqMid: 0, eqHigh: 1, reverb: .24, reverbOn: true, delayMix: .65, delayFb: .26, master: 1.0, tone: "acustica" },
-  { id: "warm", name: "Acústica Cálida", eqLow: 2.5, eqMid: 1, eqHigh: -1, reverb: .34, reverbOn: true, delayMix: .35, delayFb: .20, master: 1.0, tone: "acustica" },
-  { id: "fender", name: "Clean Fender", eqLow: 1, eqMid: -1, eqHigh: 3, reverb: .38, reverbOn: true, delayMix: .55, delayFb: .28, master: 1.0, tone: "limpia" },
-  { id: "chorus80", name: "Chorus 80s", eqLow: 0, eqMid: .5, eqHigh: 2.5, reverb: .42, reverbOn: true, delayMix: .72, delayFb: .34, master: 1.0, tone: "chorus" },
-  { id: "marshall", name: "Rock Crunch", eqLow: 2, eqMid: 2.5, eqHigh: 1.5, reverb: .22, reverbOn: true, delayMix: .45, delayFb: .22, master: 1.0, tone: "crunch" },
-  { id: "metal", name: "Metal Arena", eqLow: 3.5, eqMid: -3.5, eqHigh: 4, reverb: .18, reverbOn: true, delayMix: .35, delayFb: .20, master: 1.0, tone: "metal" },
+  { id: "studio", name: "Estudio Balanceado", eqLow: 0, eqMid: 0, eqHigh: 1, reverb: .24, reverbOn: true, delayMix: .65, delayFb: .26, master: 1.0, wahOn: false, wahRate: 1.8, tremOn: false, tremRate: 4.5, tremDepth: .45, cabOn: true, tone: "acustica" },
+  { id: "warm", name: "Acústica Cálida", eqLow: 2.5, eqMid: 1, eqHigh: -1, reverb: .34, reverbOn: true, delayMix: .35, delayFb: .20, master: 1.0, wahOn: false, wahRate: 1.8, tremOn: false, tremRate: 4.5, tremDepth: .45, cabOn: true, tone: "acustica" },
+  { id: "fender", name: "Clean Fender", eqLow: 1, eqMid: -1, eqHigh: 3, reverb: .38, reverbOn: true, delayMix: .55, delayFb: .28, master: 1.0, wahOn: false, wahRate: 1.8, tremOn: false, tremRate: 4.5, tremDepth: .45, cabOn: true, tone: "limpia" },
+  { id: "surf", name: "Surf Tremolo", eqLow: 1, eqMid: 0, eqHigh: 3.5, reverb: .48, reverbOn: true, delayMix: .45, delayFb: .24, master: 1.0, wahOn: false, wahRate: 1.8, tremOn: true, tremRate: 5.4, tremDepth: .52, cabOn: true, tone: "limpia" },
+  { id: "chorus80", name: "Chorus 80s", eqLow: 0, eqMid: .5, eqHigh: 2.5, reverb: .42, reverbOn: true, delayMix: .72, delayFb: .34, master: 1.0, wahOn: false, wahRate: 1.8, tremOn: false, tremRate: 4.5, tremDepth: .45, cabOn: true, tone: "chorus" },
+  { id: "voodoo", name: "Voodoo Wah-Rock", eqLow: 2, eqMid: 3, eqHigh: 2, reverb: .28, reverbOn: true, delayMix: .5, delayFb: .24, master: 1.0, wahOn: true, wahRate: 2.2, tremOn: false, tremRate: 4.5, tremDepth: .45, cabOn: true, tone: "crunch" },
+  { id: "marshall", name: "Rock Crunch", eqLow: 2, eqMid: 2.5, eqHigh: 1.5, reverb: .22, reverbOn: true, delayMix: .45, delayFb: .22, master: 1.0, wahOn: false, wahRate: 1.8, tremOn: false, tremRate: 4.5, tremDepth: .45, cabOn: true, tone: "crunch" },
+  { id: "metal", name: "Metal Arena 4x12", eqLow: 3.5, eqMid: -3.5, eqHigh: 4, reverb: .18, reverbOn: true, delayMix: .35, delayFb: .20, master: 1.0, wahOn: false, wahRate: 1.8, tremOn: false, tremRate: 4.5, tremDepth: .45, cabOn: true, tone: "metal" },
 ];
 const FX_KEY = "riff-studio-fx";
 let studioFx = (() => {
   const base = { ...STUDIO_PRESETS[0] };
   try { return Object.assign(base, JSON.parse(localStorage.getItem(FX_KEY) || "null") || {}); } catch (e) { return base; }
 })();
+
+// Respuesta al impulso (IR) física de gabinete 4x12 Celestion + micro SM57 (~26 ms)
+function createCabIR(a) {
+  const sr = a.sampleRate, len = Math.floor(sr * .026);
+  const ir = a.createBuffer(1, len, sr), d = ir.getChannelData(0);
+  let lp1 = 0, lp2 = 0;
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    // Transiente de cono + resonancia de caja cerrada (115 Hz) + mordida de altavoz (2.1 kHz)
+    const env = Math.exp(-t * 175);
+    const body = Math.sin(2 * Math.PI * 118 * t) * Math.exp(-t * 120) * .42;
+    const cone = Math.sin(2 * Math.PI * 2150 * t) * Math.exp(-t * 420) * .28;
+    const early = i === 0 ? 1.0 : (i === Math.floor(sr * .0014) ? -.34 : i === Math.floor(sr * .0028) ? .18 : 0);
+    const raw = early + (body + cone + (Math.random() * 2 - 1) * .08) * env;
+    // Rolloff natural de altavoz de guitarra (~4.6 kHz)
+    lp1 = lp1 * .48 + raw * .52;
+    lp2 = lp2 * .35 + lp1 * .65;
+    d[i] = lp2;
+  }
+  let energy = 0; for (let i = 0; i < len; i++) energy += d[i] * d[i];
+  const norm = Math.sqrt(energy) || 1;
+  for (let i = 0; i < len; i++) d[i] /= norm;
+  return ir;
+}
 
 function buildBuses(a) {
   master = a.createDynamicsCompressor();
@@ -71,6 +97,29 @@ function buildBuses(a) {
   const roomGain = a.createGain(); roomGain.gain.value = studioFx.reverbOn === false ? 0 : (studioFx.reverb ?? .24);
   roomConv.connect(roomLp).connect(roomGain).connect(master);
 
+  // Bus global de modulación de guitarras: Auto-Wah (estilo Voodoo) + Tremolo óptico
+  const gtrModIn = a.createGain();
+  const wahDry = a.createGain(); wahDry.gain.value = studioFx.wahOn ? .28 : 1;
+  const wahWet = a.createGain(); wahWet.gain.value = studioFx.wahOn ? 1.15 : 0;
+  const wahFilter = a.createBiquadFilter(); wahFilter.type = "bandpass"; wahFilter.frequency.value = 950; wahFilter.Q.value = 4.2;
+  const wahLfo = a.createOscillator(); wahLfo.frequency.value = studioFx.wahRate || 1.8;
+  const wahDepth = a.createGain(); wahDepth.gain.value = 620;
+  wahLfo.connect(wahDepth).connect(wahFilter.frequency); wahLfo.start();
+
+  const tremGain = a.createGain(); tremGain.gain.value = 1;
+  const tremLfo = a.createOscillator(); tremLfo.frequency.value = studioFx.tremRate || 4.5;
+  const tremDepth = a.createGain(); tremDepth.gain.value = studioFx.tremOn ? (studioFx.tremDepth ?? .45) * .45 : 0;
+  tremLfo.connect(tremDepth).connect(tremGain.gain); tremLfo.start();
+
+  gtrModIn.connect(wahDry).connect(tremGain);
+  gtrModIn.connect(wahFilter).connect(wahWet).connect(tremGain);
+  tremGain.connect(master);
+
+  const sendGtr = (node, roomAmt) => {
+    node.connect(gtrModIn);
+    const sg = a.createGain(); sg.gain.value = roomAmt;
+    node.connect(sg).connect(roomConv);
+  };
   const sendRoom = (node, amt) => {
     node.connect(master);
     const sg = a.createGain(); sg.gain.value = amt;
@@ -83,22 +132,34 @@ function buildBuses(a) {
   const acWood = a.createBiquadFilter(); acWood.type = "peaking"; acWood.frequency.value = 235; acWood.Q.value = 1.4; acWood.gain.value = 1.5;
   const acAir = a.createBiquadFilter(); acAir.type = "highshelf"; acAir.frequency.value = 4800; acAir.gain.value = -1.5;
   busAcustica.connect(acBody).connect(acWood).connect(acAir);
-  sendRoom(acAir, .26);
+  sendGtr(acAir, .26);
 
   // Bus Eléctrica Limpia: claridad y presencia sin exceso de graves
   const busLimpia = a.createGain();
   const clHp = a.createBiquadFilter(); clHp.type = "highpass"; clHp.frequency.value = 85;
   const clPres = a.createBiquadFilter(); clPres.type = "peaking"; clPres.frequency.value = 2600; clPres.Q.value = 1; clPres.gain.value = 2;
   busLimpia.connect(clHp).connect(clPres);
-  sendRoom(clPres, .28);
+  sendGtr(clPres, .28);
 
-  // Bus Eléctrica Crunch compartido: distorsión para DSP + gabinete 4x12 común (intermodulación real)
+  // Gabinete 4x12 por convolución (compartido por Crunch y Metal)
+  const cabConv = a.createConvolver(); cabConv.buffer = createCabIR(a);
+  const cabWet = a.createGain(); cabWet.gain.value = studioFx.cabOn === false ? 0 : .82;
+  const cabDry = a.createGain(); cabDry.gain.value = studioFx.cabOn === false ? 1 : .25;
+  const cabOut = a.createGain();
+  cabConv.connect(cabWet).connect(cabOut);
+  const routeCab = (node, roomAmt) => {
+    node.connect(cabConv);
+    node.connect(cabDry).connect(cabOut);
+    sendGtr(cabOut, roomAmt);
+  };
+
+  // Bus Eléctrica Crunch compartido: distorsión para DSP + gabinete 4x12 real
   const busCrunchSample = a.createGain();
   const crCabHp = a.createBiquadFilter(); crCabHp.type = "highpass"; crCabHp.frequency.value = 88;
-  const crCabMid = a.createBiquadFilter(); crCabMid.type = "peaking"; crCabMid.frequency.value = 1750; crCabMid.Q.value = 1.1; crCabMid.gain.value = 2.8;
+  const crCabMid = a.createBiquadFilter(); crCabMid.type = "peaking"; crCabMid.frequency.value = 1750; crCabMid.Q.value = 1.1; crCabMid.gain.value = 2.6;
   const crCabLp = a.createBiquadFilter(); crCabLp.type = "lowpass"; crCabLp.frequency.value = 4800; crCabLp.Q.value = .9;
   busCrunchSample.connect(crCabHp).connect(crCabMid).connect(crCabLp);
-  sendRoom(crCabLp, .18);
+  routeCab(crCabLp, .18);
 
   // Entrada previa con saturación de válvulas compartida para el modo DSP crunch
   const busCrunchAmp = a.createGain();
@@ -112,7 +173,7 @@ function buildBuses(a) {
   const chPres = a.createBiquadFilter(); chPres.type = "peaking"; chPres.frequency.value = 2800; chPres.Q.value = .9; chPres.gain.value = 1.8;
   const chDry = a.createGain(); chDry.gain.value = .74;
   busChorus.connect(chHp).connect(chPres).connect(chDry);
-  sendRoom(chDry, .3);
+  sendGtr(chDry, .3);
   [[-.68, .016, .65], [.68, .021, .85]].forEach(([panVal, baseMs, rateHz]) => {
     const dl = a.createDelay(.05); dl.delayTime.value = baseMs;
     const lfo = a.createOscillator(), lg = a.createGain();
@@ -121,17 +182,18 @@ function buildBuses(a) {
     const pn = a.createStereoPanner(); pn.pan.value = panVal;
     const wg = a.createGain(); wg.gain.value = .36;
     chPres.connect(dl).connect(wg).connect(pn);
-    sendRoom(pn, .28);
+    sendGtr(pn, .28);
   });
 
-  // Bus High-Gain Metal: más ganancia de válvulas + medios moldeados + gabinete cerrado
+  // Bus High-Gain Metal: más ganancia de válvulas + medios moldeados + gabinete 4x12 IR
   const busMetalSample = a.createGain();
   const mtHp = a.createBiquadFilter(); mtHp.type = "highpass"; mtHp.frequency.value = 96;
   const mtScoop = a.createBiquadFilter(); mtScoop.type = "peaking"; mtScoop.frequency.value = 750; mtScoop.Q.value = 1.1; mtScoop.gain.value = -3.2;
   const mtPres = a.createBiquadFilter(); mtPres.type = "peaking"; mtPres.frequency.value = 2450; mtPres.Q.value = 1.2; mtPres.gain.value = 3.6;
   const mtLp = a.createBiquadFilter(); mtLp.type = "lowpass"; mtLp.frequency.value = 4350; mtLp.Q.value = .95;
   busMetalSample.connect(mtHp).connect(mtScoop).connect(mtPres).connect(mtLp);
-  sendRoom(mtLp, .15);
+  mtLp.connect(cabConv);
+  mtLp.connect(cabDry);
 
   const busMetalAmp = a.createGain();
   const mtDrive = a.createWaveShaper(); mtDrive.curve = distortionCurve(8.4); mtDrive.oversample = "2x";
@@ -179,6 +241,13 @@ function buildBuses(a) {
     dlyFb,
     roomConv,
     roomGain,
+    wahDry,
+    wahWet,
+    wahLfo,
+    tremLfo,
+    tremDepth,
+    cabWet,
+    cabDry,
     eqLow,
     eqMid,
     eqHigh,
@@ -204,6 +273,13 @@ export function setStudioFx(partial = {}) {
     buses.roomGain?.gain.setTargetAtTime(studioFx.reverbOn === false ? 0 : Math.max(0, Math.min(.85, +studioFx.reverb || 0)), t, .03);
     buses.dlyWet?.gain.setTargetAtTime(Math.max(0, Math.min(1.2, +studioFx.delayMix || 0)), t, .03);
     buses.dlyFb?.gain.setTargetAtTime(Math.max(0, Math.min(.68, +studioFx.delayFb || 0)), t, .03);
+    buses.wahDry?.gain.setTargetAtTime(studioFx.wahOn ? .28 : 1, t, .03);
+    buses.wahWet?.gain.setTargetAtTime(studioFx.wahOn ? 1.15 : 0, t, .03);
+    buses.wahLfo?.frequency.setTargetAtTime(Math.max(.3, Math.min(6, +studioFx.wahRate || 1.8)), t, .03);
+    buses.tremLfo?.frequency.setTargetAtTime(Math.max(1, Math.min(12, +studioFx.tremRate || 4.5)), t, .03);
+    buses.tremDepth?.gain.setTargetAtTime(studioFx.tremOn ? Math.max(0, Math.min(.9, +studioFx.tremDepth || .45)) * .45 : 0, t, .03);
+    buses.cabWet?.gain.setTargetAtTime(studioFx.cabOn === false ? 0 : .82, t, .03);
+    buses.cabDry?.gain.setTargetAtTime(studioFx.cabOn === false ? 1 : .25, t, .03);
   }
   return getStudioFx();
 }
@@ -505,6 +581,20 @@ export function crash(t, vol = 1) {
   if (engineMode === "studio" && playSample(a, "crash", 49, w, 1.6, v, buses.drums, { pan: -.26, gainBoost: .75 })) return;
   playMetallicSynth(a, w, .95, v * 1.15, 3600, -.26);
 }
+export function sidestick(t, vol = .7) {
+  const a = ctx(); if (!a || !buses) return;
+  const w = humanTime(a, t, .003), v = humanVol(vol);
+  const o = a.createOscillator(), g = a.createGain();
+  o.type = "triangle"; o.frequency.setValueAtTime(1180, w); o.frequency.exponentialRampToValueAtTime(420, w + .022);
+  g.gain.setValueAtTime(.42 * v, w); g.gain.exponentialRampToValueAtTime(.001, w + .045);
+  o.connect(g).connect(buses.drums); o.start(w); o.stop(w + .05);
+}
+export function ride(t, vol = .7) {
+  const a = ctx(); if (!a || !buses) return;
+  const w = humanTime(a, t, .003), v = humanVol(vol);
+  if (engineMode === "studio" && playSample(a, "hatOpen", 46, w, .45, v * .75, buses.drums, { pan: -.18, gainBoost: .7 })) return;
+  playMetallicSynth(a, w, .36, v * .8, 5600, -.18);
+}
 export function tom(freq = 140, t = 0, vol = 1) {
   const a = ctx(); if (!a || !buses) return;
   const w = humanTime(a, t, .003), v = humanVol(vol);
@@ -583,26 +673,41 @@ function walkNote(b, nextRoot, fifth) {
 // Banda virtual (batería, bajo y teclado opcional) para acompañar secuencias según el estilo del rasgueo
 export function playBandSlot(style, rootMidi, stepInBar, spb, when, slotDur, vol = .7, opts = {}) {
   const a = ctx(); if (!a) return;
-  const { drums = true, bass: bassOn = true, keys = false, chordMidis = null, nextRoot = null, isSectionStart = false, isFillBar = false, chordStart = null, chordDur = null } = opts || {};
+  const { drums = true, bass: bassOn = true, keys = false, chordMidis = null, nextRoot = null, isSectionStart = false, isFillBar = false, chordStart = null, chordDur = null, energy = "normal", fillVar = 0 } = opts || {};
   const b = normBass(rootMidi);
   const fifth = b + 7 <= 45 ? b + 7 : b - 5;
   const walk = walkNote(b, nextRoot, fifth);
   const beat = Math.floor(stepInBar / spb) % 4, sub = stepInBar % spb;
   const is8th = spb <= 2 || sub % 2 === 0;
+  const vMul = energy === "chorus" ? 1.12 : energy === "verse" ? .84 : 1;
+  const dv = vol * vMul;
 
   if (keys && chordMidis?.length && (chordStart != null ? chordStart : (beat === 0 && sub === 0))) {
     const kDur = chordDur ? Math.min(chordDur * .82, 1.65) : Math.min(slotDur * spb * 2.2, 1.55);
-    pad(chordMidis, when, kDur, .42 * vol);
+    pad(chordMidis, when, kDur, .42 * dv);
   }
-  if (drums && isSectionStart && beat === 0 && sub === 0) crash(when, .65 * vol);
+  if (drums && isSectionStart && beat === 0 && sub === 0) crash(when, .68 * dv);
 
-  // Redoble (fill) de batería en el 4º tiempo cada 4 compases
+  // Redobles (fills) variados en el 4º tiempo cada 4 compases
   const inFill = drums && isFillBar && beat === 3;
   if (inFill) {
-    if (sub === 0) { snare(when, .75 * vol); tom(185, when, .6 * vol); }
-    else if (spb >= 2 && sub === Math.floor(spb / 2)) tom(140, when, .68 * vol);
-    else if (spb >= 4 && sub === 3) tom(105, when, .72 * vol);
+    const fv = Math.abs(fillVar) % 3;
+    if (fv === 1) {
+      if (sub === 0) snare(when, .72 * dv);
+      else if (spb >= 2 && sub === Math.floor(spb / 2)) { snare(when, .76 * dv); tom(165, when, .58 * dv); }
+      else if (spb >= 4 && sub === 3) kick(when, .8 * dv);
+    } else if (fv === 2) {
+      if (sub === 0) tom(185, when, .72 * dv);
+      else if (spb >= 2 && sub === Math.floor(spb / 2)) tom(140, when, .74 * dv);
+      else if (spb >= 4 && sub === 3) snare(when, .82 * dv);
+    } else {
+      if (sub === 0) { snare(when, .75 * dv); tom(185, when, .6 * dv); }
+      else if (spb >= 2 && sub === Math.floor(spb / 2)) tom(140, when, .68 * dv);
+      else if (spb >= 4 && sub === 3) tom(105, when, .72 * dv);
+    }
   }
+  const cym = (w, cVol, open = false) => energy === "chorus" ? ride(w, cVol * 1.1) : hat(w, cVol, open);
+  const sn = (w, sVol) => (energy === "verse" && (style === "balada" || style === "pop")) ? sidestick(w, sVol * 1.1) : snare(w, sVol);
 
   if (style === "galope") {
     if (sub === 0 || sub === 2 || sub === 3) {
@@ -666,35 +771,35 @@ export function playBandSlot(style, rootMidi, stepInBar, spb, when, slotDur, vol
   }
   if (style === "balada") {
     if (drums && !inFill) {
-      if ((beat === 0 || beat === 2) && sub === 0) kick(when, .68 * vol);
-      if ((beat === 1 || beat === 3) && sub === 0) snare(when, .44 * vol);
-      if (is8th) hat(when, .28 * vol, beat === 3 && sub > 0);
+      if ((beat === 0 || beat === 2) && sub === 0) kick(when, .68 * dv);
+      if ((beat === 1 || beat === 3) && sub === 0) sn(when, .46 * dv);
+      if (is8th) cym(when, .28 * dv, beat === 3 && sub > 0);
     }
     if (bassOn) {
-      if (beat === 0 && sub === 0) bass(b, when, slotDur * spb * 1.9, .68 * vol);
-      else if (beat === 2 && sub === 0) bass(fifth, when, slotDur * spb * 1.4, .58 * vol);
-      else if (beat === 3 && sub === 0 && nextRoot != null && nextRoot !== rootMidi) bass(walk, when, slotDur * spb * .95, .56 * vol);
+      if (beat === 0 && sub === 0) bass(b, when, slotDur * spb * 1.9, .68 * dv);
+      else if (beat === 2 && sub === 0) bass(fifth, when, slotDur * spb * 1.4, .58 * dv);
+      else if (beat === 3 && sub === 0 && nextRoot != null && nextRoot !== rootMidi) bass(walk, when, slotDur * spb * .95, .56 * dv);
     }
     return;
   }
   if (style === "rock8" || style === "rapido") {
     if (drums && !inFill) {
-      if ((beat === 0 && sub === 0) || (beat === 2 && (sub === 0 || (style === "rock8" && spb === 2 && sub === 1)))) kick(when, .86 * vol);
-      if ((beat === 1 || beat === 3) && sub === 0) snare(when, .76 * vol);
-      else if (style === "rock8" && ((spb === 4 && beat === 2 && sub === 3) || (spb === 2 && beat === 1 && sub === 1))) ghostSnare(when, .24 * vol);
-      if (is8th) hat(when, .42 * vol, beat === 3 && sub > 0);
+      if ((beat === 0 && sub === 0) || (beat === 2 && (sub === 0 || (style === "rock8" && spb === 2 && sub === 1)))) kick(when, .86 * dv);
+      if ((beat === 1 || beat === 3) && sub === 0) snare(when, .76 * dv);
+      else if (style === "rock8" && ((spb === 4 && beat === 2 && sub === 3) || (spb === 2 && beat === 1 && sub === 1))) ghostSnare(when, .24 * dv);
+      if (is8th) cym(when, .42 * dv, beat === 3 && sub > 0);
     }
     if (bassOn && is8th) {
       const note = beat === 3 && sub > 0 ? walk : b;
-      bass(note, when, slotDur * (spb === 2 ? .92 : 1.7), (sub === 0 ? .7 : .54) * vol);
+      bass(note, when, slotDur * (spb === 2 ? .92 : 1.7), (sub === 0 ? .7 : .54) * dv);
     }
     return;
   }
   // pop / negras / predeterminado
   if (drums && !inFill) {
-    if ((beat === 0 || beat === 2) && sub === 0) kick(when, .76 * vol);
-    if ((beat === 1 || beat === 3) && sub === 0) snare(when, .64 * vol);
-    if (is8th) hat(when, .34 * vol);
+    if ((beat === 0 || beat === 2) && sub === 0) kick(when, .76 * dv);
+    if ((beat === 1 || beat === 3) && sub === 0) sn(when, .64 * dv);
+    if (is8th) cym(when, .34 * dv);
   }
   if (bassOn) {
     if (beat === 0 && sub === 0) bass(b, when, slotDur * spb * 1.6, .68 * vol);

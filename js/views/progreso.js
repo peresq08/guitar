@@ -57,6 +57,8 @@ function render() {
     <div class="chart">${dailyChart()}</div>
     <div class="label" style="margin-top:4px">Constancia · últimas 8 semanas</div>
     ${heatmapHTML()}
+    <div class="label" style="margin-top:8px">Evolución de velocidad (BPM limpio)</div>
+    <div class="chart">${bpmTrendChart()}</div>
   </div>
 
   <div class="panel" id="camino">
@@ -205,6 +207,24 @@ function recordsHTML() {
     <tbody>${ks.map(k => `<tr><td>${esc(k)}</td><td class="r">${best[k].max}</td><td class="r">${best[k].last}</td><td class="r">${best[k].c}</td></tr>`).join("")}</tbody></table></div>`;
 }
 function weekTotal() { let t = 0; for (let i = 0; i < 7; i++) { const d = new Date(); d.setDate(d.getDate() - i); t += minutesOn(dayKey(d)); } return Math.round(t); }
+function bpmTrendChart() {
+  const pts = [];
+  (data.secuencias || []).forEach(q => (q.hist || []).forEach(h => { if (h.bpm) pts.push({ t: h.t || "", bpm: h.bpm }); }));
+  Object.values(data.rasgueos?.prog || {}).forEach(p => (p.hist || []).forEach(h => { if (h.bpm) pts.push({ t: h.t || "", bpm: h.bpm }); }));
+  (data.intentos || []).forEach(x => { if (x.bpm) pts.push({ t: x.t || "", bpm: x.bpm }); });
+  pts.sort((a, b) => a.t.localeCompare(b.t));
+  const recent = pts.slice(-20);
+  if (recent.length < 2) return `<div class="empty">Completa al menos 2 rondas con tempo (Secuencias, Rasgueo o Cambios) para ver tu curva de velocidad en BPM.</div>`;
+  const W = 340, H = 105, L = 30, R = 10, T = 10, B = 18;
+  const max = Math.max(...recent.map(x => x.bpm)) + 8, min = Math.max(20, Math.min(...recent.map(x => x.bpm)) - 8);
+  const xs = i => L + i * (W - L - R) / (recent.length - 1), ys = v => T + (H - T - B) * (1 - (v - min) / Math.max(1, max - min));
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto" role="img" aria-label="Evolución de BPM">
+    ${[min, Math.round((min + max) / 2), max].map(v => `<line x1="${L}" x2="${W - R}" y1="${ys(v)}" y2="${ys(v)}" stroke="var(--line)"/><text x="${L - 5}" y="${ys(v) + 3}" font-size="9" text-anchor="end" fill="var(--muted)" font-family="JetBrains Mono,monospace">${v}</text>`).join("")}
+    <polyline points="${recent.map((x, i) => `${xs(i).toFixed(1)},${ys(x.bpm).toFixed(1)}`).join(" ")}" fill="none" stroke="var(--good)" stroke-width="2.4" stroke-linejoin="round"/>
+    ${recent.map((x, i) => `<circle cx="${xs(i).toFixed(1)}" cy="${ys(x.bpm).toFixed(1)}" r="3" fill="var(--good)"/>`).join("")}
+    <text x="${L}" y="${H - 3}" font-size="9" fill="var(--muted)" font-family="Barlow,sans-serif">Últimas ${recent.length} rondas · pico: ${Math.max(...recent.map(x => x.bpm))} BPM</text>
+  </svg>`;
+}
 function dailyChart() {
   const days = []; for (let i = 13; i >= 0; i--) { const d = new Date(); d.setDate(d.getDate() - i); days.push({ d, m: minutesOn(dayKey(d)) }); }
   const W = 340, H = 150, L = 28, R = 6, T = 12, B = 22, max = Math.max(30, ...days.map(x => x.m)), yM = Math.ceil(max / 15) * 15;

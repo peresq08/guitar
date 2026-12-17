@@ -5,6 +5,15 @@ import { openMastery } from "../ui/mastery.js";
 import { openCourses, totalCourseProgress } from "../courses.js";
 import { openLooper } from "../ui/looper.js";
 import { openComposer } from "../ui/composer.js";
+import { openLicks } from "../ui/licks.js";
+import { openStudioHub } from "../ui/studiohub.js";
+
+const GYM_GOALS = [
+  { id: "izq", icon: "💪", title: "Mano izquierda y cejilla", desc: "Fuerza, estiramiento y acordes sin zumbidos", view: "practicar", opts: { tab: "tabs", tabId: "ej-spider", tabMode: "tempo" } },
+  { id: "vel", icon: "⚡", title: "Velocidad y púa alterna", desc: "Rampa 60→100% con precisión neoclásica", view: "practicar", opts: { tab: "tabs", tabId: "ej-alt-neo", tabMode: "tempo" } },
+  { id: "hen", icon: "🎸", title: "Estilo Hendrix y expresión", desc: "Dobles cuerdas, bends exactos y CAGED", view: "practicar", opts: { tab: "tabs", tabId: "ej-hendrix-double" } },
+  { id: "grv", icon: "🥁", title: "Groove y reloj interno", desc: "Funk 16vos con banda + Gap Click", view: "practicar", opts: { tab: "rasgueo", pattern: "funk2" } },
+];
 import { tabForSong } from "../tabs/biblioteca.js";
 import { diagram } from "../chords.js";
 import { chime, ctx, keepAwake } from "../audio.js";
@@ -127,11 +136,19 @@ function render() {
     <div class="row" style="gap:8px">
       <button class="btn small primary" id="hCoachGo">${esc(coach.cta)}</button>
       <button class="btn small" id="hCourses" title="4 cursos guiados desde cero hasta nivel Hendrix">🎓 Cursos (${cProg.done}/${cProg.total})</button>
-      <button class="btn small" id="hMastery" title="CAGED estilo Hendrix, Círculo de Quintas y Laboratorio de Bends">🎸 Academia</button>
-      <button class="btn small" id="hLooper" title="Graba 4 capas sincronizadas con batería y exporta en WAV">🔁 Looper</button>
-      <button class="btn small" id="hComp" title="Compón tus propios riffs en cuadrícula y practícalos">✍️ Crear Tab</button>
+      <button class="btn small" id="hLicks" title="30 licks legendarios transponibles a 12 tonos">🔥 30 Licks</button>
+      <button class="btn small" id="hStudio" title="Pedalera, Looper, Academia Maestra, Compositor y Audio A–B">🎛️ Estudio</button>
       <button class="btn small" id="hWarmup" title="Ejercicio rápido de digitación para soltar los dedos">⚡ 2 min</button>
     </div>
+  </div>
+
+  <div class="panel">
+    <div class="row between"><div class="label">Gimnasio de Técnica por Objetivo</div><span class="note">1 clic</span></div>
+    <div class="gym-grid">${GYM_GOALS.map(g => `
+      <button type="button" class="gym-card" data-gym="${g.id}">
+        <span class="gym-ic">${g.icon}</span>
+        <div><b>${esc(g.title)}</b><small>${esc(g.desc)}</small></div>
+      </button>`).join("")}</div>
   </div>
 
   <div class="panel m-first">
@@ -186,10 +203,16 @@ function bind() {
   const coach = dailyCoachAction();
   $("#hCoachGo", root)?.addEventListener("click", () => goTo(coach.view, coach.opts || {}));
   $("#hCourses", root)?.addEventListener("click", () => openCourses());
+  $("#hLicks", root)?.addEventListener("click", () => openLicks());
+  $("#hStudio", root)?.addEventListener("click", () => openStudioHub());
   $("#hMastery", root)?.addEventListener("click", () => openMastery("caged"));
   $("#hLooper", root)?.addEventListener("click", () => openLooper());
   $("#hComp", root)?.addEventListener("click", () => openComposer());
   $("#hWarmup", root)?.addEventListener("click", () => goTo("practicar", { tab: "tabs", tabId: "ej-cromatico", tabMode: "tempo" }));
+  root.querySelectorAll("[data-gym]").forEach(b => b.onclick = () => {
+    const g = GYM_GOALS.find(x => x.id === b.dataset.gym);
+    if (g) goTo(g.view, g.opts || {});
+  });
   const b = R.blocks[R.i];
   $("#hTab", root)?.addEventListener("click", () => { const tb = tabForSong(b.song.titulo); if (tb) goTo("practicar", { tab: "tabs", tabId: tb.id }); });
   $("#hStrum", root)?.addEventListener("click", () => goTo("practicar", { tab: "rasgueo", pattern: b.song.rasgueo }));

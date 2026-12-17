@@ -244,6 +244,7 @@ export function mountSecuencias(container) {
         <span class="sp-chev" aria-hidden="true">▾</span>
       </button>
       <select id="sqSecPick" aria-label="Sección de la canción" style="flex:0 1 175px"></select>
+      <button class="btn small" id="sqFullSong" hidden title="Encadena Intro, Verso, Coro y Puente con dinámica de banda">▶ Completa</button>
       <button class="btn small" id="sqGoTab" hidden title="Abrir el riff o solo de esta canción en Tabs">Tab ↗</button>
       <span id="sqManual" class="stepper sqstep" title="Tempo. Desde 20 BPM para ir muy lento; en automático la app sigue desde aquí."><button class="icon-btn" id="sqBm" aria-label="Más lento">−</button><input type="number" id="sqBpm" min="20" max="200" aria-label="Tempo en BPM"><button class="icon-btn" id="sqBp" aria-label="Más rápido">+</button></span>
       <select id="sqStrum" aria-label="Rasgueo" style="flex:0 1 195px"></select>
@@ -298,6 +299,26 @@ export function mountSecuencias(container) {
   judge = new ChordJudge({ onResult: (s, st) => { hw.mark(s.id, st); if (P.run && s.isChange) fb.show(st); } });
   $("#sqSongBtn", el).onclick = () => { if (!P.run && !LRN.run) openBrowser(); };
   $("#sqSecPick", el).onchange = e => { if (P.run || LRN.run) return; stopPreview(); data.ajustes.secId = e.target.value; save(); render(); };
+  $("#sqFullSong", el).onclick = () => {
+    if (P.run || LRN.run) return;
+    stopPreview();
+    const q = cur(), song = (data.canciones || []).find(s => s.id === q?.cancion);
+    if (!song) return;
+    const sibs = list().filter(x => x.cancion === song.id);
+    const fullExist = sibs.find(x => /completa/i.test(x.nombre));
+    if (fullExist) { data.ajustes.secId = fullExist.id; save(); render(); toast(`Arreglo completo: ${song.titulo}`); return; }
+    if (sibs.length < 2) return;
+    const fullChords = [];
+    sibs.forEach(s => {
+      const part = s.nombre.split(" · ").slice(1).join(" · ") || "Sección";
+      s.acordes.forEach((a, i) => fullChords.push({ c: a.c, t: a.t, ...(i === 0 ? { sec: part[0].toUpperCase() + part.slice(1) } : {}) }));
+    });
+    const fullSeq = { id: "full-" + song.id, nombre: `${song.titulo} · completa`, cancion: song.id, acordes: fullChords, bpm: q.bpm || song.bpmMeta || 84, rasgueo: q.rasgueo || song.rasgueo || "pop", auto: true, hist: [] };
+    data.secuencias.push(fullSeq);
+    data.ajustes.secId = fullSeq.id;
+    save(); render();
+    toast(`Canción completa armada: ${song.titulo} (${sibs.length} secciones)`);
+  };
   $("#sqGoTab", el).onclick = () => {
     if (P.run || LRN.run) return;
     stopPreview();
@@ -352,6 +373,7 @@ function render() {
       return part[0] ? part[0].toUpperCase() + part.slice(1) : part;
     };
     $("#sqSecPick", el).innerHTML = sibs.map(x => `<option value="${x.id}" ${x.id === q.id ? "selected" : ""}>${esc(labelOf(x))}</option>`).join("");
+    $("#sqFullSong", el).hidden = sibs.length < 2 || /completa/i.test(q.nombre);
     const tb = tabForSong(song.titulo);
     $("#sqGoTab", el).hidden = !tb;
   } else {
@@ -359,6 +381,7 @@ function render() {
     $("#sqSongName", el).textContent = q.nombre;
     $("#sqSongMeta", el).textContent = "Mis progresiones · cambiar canción";
     $("#sqSecPick", el).innerHTML = mine.map(x => `<option value="${x.id}" ${x.id === q.id ? "selected" : ""}>${esc(x.nombre)}</option>`).join("");
+    $("#sqFullSong", el).hidden = true;
     $("#sqGoTab", el).hidden = true;
   }
   $("#sqTitle", el).textContent = q.nombre;
@@ -714,6 +737,8 @@ function tick() {
         const nextSeg = P.timeline[seg.idx + 1] || P.timeline[0];
         const barNum = Math.floor(bh.k / barSlots);
         const isSegFirstSlot = Math.abs(bh.t - seg.t0) < P.bandDt * .5;
+        const secTxt = seg.sec || "";
+        const energy = /coro|chorus|estrib|solo|puente/i.test(secTxt) ? "chorus" : /verso|verse|intro/i.test(secTxt) ? "verse" : "normal";
         A.playBandSlot(P.bandStyle, chordRootMidi(seg.c) + P.shift, bh.k % barSlots, P.bandSpb, bh.t, P.bandDt, P.cfg.vol, {
           drums: P.cfg.drums,
           bass: P.cfg.bass,
@@ -724,6 +749,8 @@ function tick() {
           nextRoot: nextSeg ? chordRootMidi(nextSeg.c) + P.shift : null,
           isSectionStart: isSegFirstSlot && !!seg.secStart,
           isFillBar: barNum % 4 === 3,
+          energy,
+          fillVar: Math.floor(barNum / 4),
         });
       }
     }
@@ -770,8 +797,10 @@ function finish(played = null) {
   const rn = $("#sqResN", el), rl = $("#sqResLabel", el), exp = Math.max(0, P.expected);
   if (P.listen) {
     const ok = P.results.filter(r => r.ok).length;
-    rn.value = Math.min(ok, exp);
-    rl.textContent = `El micrófono escuchó ${Math.min(ok, exp)} de ${exp} cambios limpios y a tiempo a ${P.bpm} BPM. Corrige el número si hace falta.`;
+    const clean = Math.min(ok, exp), ratio = exp ? clean / exp : 0;
+    const grade = ratio >= .95 ? "S" : ratio >= .85 ? "A" : ratio >= .7 ? "B" : "C";
+    rn.value = clean;
+    rl.innerHTML = `<span class="grade-pill g-${grade}">Rango ${grade}</span> El micrófono escuchó <b>${clean} de ${exp}</b> cambios limpios y a tiempo a ${P.bpm} BPM. Corrige el número si hace falta.`;
   } else { rn.value = exp; rl.textContent = `Hubo ${exp} cambios a ${P.bpm} BPM. ¿Cuántos salieron limpios y a tiempo?`; }
   if (P.partial != null) rl.textContent = `Ronda detenida a los ${Math.floor(P.partial / 60)}:${String(Math.floor(P.partial % 60)).padStart(2, "0")}. ` + rl.textContent;
   const diag = $("#sqResDiag", el);

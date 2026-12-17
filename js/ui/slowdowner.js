@@ -2,6 +2,7 @@
 // Carga cualquier MP3/WAV/OGG/M4A local sin subirlo a ningún servidor, cambia la velocidad
 // manteniendo la afinación (preservesPitch = true) y permite marcar bucles precisos A–B.
 import { esc, toast, $ } from "../store.js";
+import * as A from "../audio.js";
 import { sheet } from "./calib.js";
 
 const SD = {
@@ -13,10 +14,62 @@ const SD = {
   a: null,
   b: null,
   loop: true,
+  eqMode: "normal",   // "normal" | "guitar" | "sides"
+  markers: [],        // [{ label, t }]
+  fxNodes: null,
   raf: 0,
   starting: false,
   ui: null,
 };
+
+function ensureAudioFx() {
+  if (SD.fxNodes || !SD.audio) return;
+  const ac = A.ctx(); if (!ac) return;
+  try {
+    const src = ac.createMediaElementSource(SD.audio);
+    const hp = ac.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 20;
+    const mid = ac.createBiquadFilter(); mid.type = "peaking"; mid.frequency.value = 1450; mid.Q.value = .9; mid.gain.value = 0;
+    const lp = ac.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 20000;
+    // Ruta "sides" (L - R) que atenúa la voz/bajo centrados para escuchar mejor guitarras paneadas
+    const split = ac.createChannelSplitter(2);
+    const invR = ac.createGain(); invR.gain.value = -1;
+    const sideGain = ac.createGain(); sideGain.gain.value = 0;
+    const normGain = ac.createGain(); normGain.gain.value = 1;
+    src.connect(hp).connect(mid).connect(lp);
+    lp.connect(normGain).connect(ac.destination);
+    lp.connect(split);
+    split.connect(sideGain, 0);
+    split.connect(invR, 1); invR.connect(sideGain);
+    sideGain.connect(ac.destination);
+    SD.fxNodes = { hp, mid, lp, normGain, sideGain };
+    applyEqMode(SD.eqMode);
+  } catch (e) {}
+}
+function applyEqMode(mode) {
+  SD.eqMode = mode;
+  const fx = SD.fxNodes, ac = A.ctx();
+  if (!fx || !ac) return;
+  const t = ac.currentTime;
+  if (mode === "guitar") {
+    fx.hp.frequency.setTargetAtTime(220, t, .03);
+    fx.mid.gain.setTargetAtTime(6.5, t, .03);
+    fx.lp.frequency.setTargetAtTime(5200, t, .03);
+    fx.normGain.gain.setTargetAtTime(1, t, .03);
+    fx.sideGain.gain.setTargetAtTime(0, t, .03);
+  } else if (mode === "sides") {
+    fx.hp.frequency.setTargetAtTime(160, t, .03);
+    fx.mid.gain.setTargetAtTime(3.5, t, .03);
+    fx.lp.frequency.setTargetAtTime(6500, t, .03);
+    fx.normGain.gain.setTargetAtTime(0, t, .03);
+    fx.sideGain.gain.setTargetAtTime(1.15, t, .03);
+  } else {
+    fx.hp.frequency.setTargetAtTime(20, t, .03);
+    fx.mid.gain.setTargetAtTime(0, t, .03);
+    fx.lp.frequency.setTargetAtTime(20000, t, .03);
+    fx.normGain.gain.setTargetAtTime(1, t, .03);
+    fx.sideGain.gain.setTargetAtTime(0, t, .03);
+  }
+}
 
 function ensureAudio() {
   if (SD.audio) return SD.audio;
@@ -80,7 +133,7 @@ function loadFile(file) {
   if (SD.url) { try { URL.revokeObjectURL(SD.url); } catch (e) {} }
   SD.url = URL.createObjectURL(file);
   SD.name = file.name;
-  SD.a = null; SD.b = null;
+  SD.a = null; SD.b = null; SD.markers = [];
   a.src = SD.url;
   a.playbackRate = SD.rate;
   a.preservesPitch = true; a.webkitPreservesPitch = true; a.mozPreservesPitch = true;
@@ -103,6 +156,7 @@ function togglePlay() {
   if (SD.loop && SD.a != null && SD.b != null && SD.b > SD.a + .25 && (a.currentTime < SD.a || a.currentTime >= SD.b)) {
     a.currentTime = SD.a;
   }
+  ensureAudioFx();
   a.playbackRate = SD.rate;
   a.play().catch(() => toast("No pude reproducir este archivo en el navegador."));
 }
@@ -151,15 +205,25 @@ function paintMarkers() {
   $("#sdBtnB", SD.ui).textContent = SD.b != null ? `B · ${fmtT(SD.b)}` : "Marcar B";
 }
 
+function paintSectionMarkers() {
+  if (!SD.ui) return;
+  const box = $("#sdSecList", SD.ui); if (!box) return;
+  box.innerHTML = SD.markers.length ? SD.markers.map((m, i) => `<span class="row" style="gap:3px;flex-wrap:nowrap"><button class="btn small" data-sdj="${i}">${esc(m.label)} · ${fmtT(m.t)}</button><button class="icon-btn sm" data-sdd="${i}" aria-label="Quitar marcador">✕</button></span>`).join("") : `<span class="note">Guarda puntos rápidos (Intro, Solo, Outro) para saltar en 1 clic.</span>`;
+  box.querySelectorAll("[data-sdj]").forEach(b => b.onclick = () => { if (SD.audio) { SD.audio.currentTime = SD.markers[+b.dataset.sdj].t; paintPos(); } });
+  box.querySelectorAll("[data-sdd]").forEach(b => b.onclick = () => { SD.markers.splice(+b.dataset.sdd, 1); paintSectionMarkers(); });
+}
+
 function paintAll() {
   if (!SD.ui) return;
   $("#sdName", SD.ui).textContent = SD.name || "Ningún archivo cargado todavía";
   $("#sdLoop", SD.ui).checked = SD.loop;
   $("#sdVol", SD.ui).value = String(SD.vol);
+  SD.ui.querySelectorAll("[data-sdeq]").forEach(b => b.setAttribute("aria-checked", b.dataset.sdeq === SD.eqMode));
   setRate(SD.rate);
   paintPlayBtn();
   paintPos();
   paintMarkers();
+  paintSectionMarkers();
 }
 
 export function openSlowdowner() {
@@ -206,6 +270,20 @@ export function openSlowdowner() {
       <div class="row between"><b>Velocidad (misma afinación)</b><span class="num" id="sdRateVal">100%</span></div>
       <div class="sd-presets">${presets.map(r => `<button class="btn small" data-sdrate="${r}">${Math.round(r * 100)}%</button>`).join("")}</div>
       <input type="range" id="sdRate" min="0.4" max="1.25" step="0.05" value="${SD.rate}" style="width:100%;accent-color:var(--accent)">
+    </div>
+    <div class="ms-block">
+      <div class="row between"><b>Enfoque de guitarra (EQ en vivo)</b>
+        <div class="seg" role="radiogroup" style="flex:0 0 auto">
+          <button role="radio" data-sdeq="normal" aria-checked="${SD.eqMode === "normal"}">Original</button>
+          <button role="radio" data-sdeq="guitar" aria-checked="${SD.eqMode === "guitar"}">Enfocar Guitarra</button>
+          <button role="radio" data-sdeq="sides" aria-checked="${SD.eqMode === "sides"}">Atenuar Voz/Centro</button>
+        </div>
+      </div>
+      <div class="row between" style="gap:6px;flex-wrap:wrap">
+        <span class="label">Marcadores de sección</span>
+        <div class="row" style="gap:5px">${["Intro", "Verso", "Coro", "Solo"].map(lb => `<button class="btn small" data-sdmark="${lb}">+ ${lb}</button>`).join("")}</div>
+      </div>
+      <div class="row" id="sdSecList" style="gap:6px;flex-wrap:wrap"></div>
     </div>
     <label class="ms-meter">Volumen <input type="range" id="sdVol" min="0.05" max="1" step="0.05" value="${SD.vol}" style="accent-color:var(--amber-2)"></label>
     <div class="row sheet-foot"><button class="btn primary" data-close>Cerrar</button></div>`;
@@ -256,6 +334,15 @@ export function openSlowdowner() {
   body.querySelectorAll("[data-sdrate]").forEach(b => b.onclick = () => setRate(+b.dataset.sdrate));
   $("#sdRate", body).oninput = e => setRate(+e.target.value);
   $("#sdVol", body).oninput = e => { SD.vol = +e.target.value; if (SD.audio) SD.audio.volume = SD.vol; };
+  body.querySelectorAll("[data-sdeq]").forEach(b => b.onclick = () => {
+    ensureAudioFx(); applyEqMode(b.dataset.sdeq);
+    body.querySelectorAll("[data-sdeq]").forEach(x => x.setAttribute("aria-checked", x === b));
+  });
+  body.querySelectorAll("[data-sdmark]").forEach(b => b.onclick = () => {
+    if (!SD.url || !SD.audio) { toast("Primero carga un archivo de audio"); return; }
+    SD.markers.push({ label: b.dataset.sdmark, t: SD.audio.currentTime });
+    paintSectionMarkers();
+  });
 
   paintAll();
 }
