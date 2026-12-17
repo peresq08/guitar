@@ -41,15 +41,34 @@ function distortionCurve(amount = 4.2) {
   return c;
 }
 
+export const STUDIO_PRESETS = [
+  { id: "studio", name: "Estudio Balanceado", eqLow: 0, eqMid: 0, eqHigh: 1, reverb: .24, reverbOn: true, delayMix: .65, delayFb: .26, master: 1.0, tone: "acustica" },
+  { id: "warm", name: "Acústica Cálida", eqLow: 2.5, eqMid: 1, eqHigh: -1, reverb: .34, reverbOn: true, delayMix: .35, delayFb: .20, master: 1.0, tone: "acustica" },
+  { id: "fender", name: "Clean Fender", eqLow: 1, eqMid: -1, eqHigh: 3, reverb: .38, reverbOn: true, delayMix: .55, delayFb: .28, master: 1.0, tone: "limpia" },
+  { id: "chorus80", name: "Chorus 80s", eqLow: 0, eqMid: .5, eqHigh: 2.5, reverb: .42, reverbOn: true, delayMix: .72, delayFb: .34, master: 1.0, tone: "chorus" },
+  { id: "marshall", name: "Rock Crunch", eqLow: 2, eqMid: 2.5, eqHigh: 1.5, reverb: .22, reverbOn: true, delayMix: .45, delayFb: .22, master: 1.0, tone: "crunch" },
+  { id: "metal", name: "Metal Arena", eqLow: 3.5, eqMid: -3.5, eqHigh: 4, reverb: .18, reverbOn: true, delayMix: .35, delayFb: .20, master: 1.0, tone: "metal" },
+];
+const FX_KEY = "riff-studio-fx";
+let studioFx = (() => {
+  const base = { ...STUDIO_PRESETS[0] };
+  try { return Object.assign(base, JSON.parse(localStorage.getItem(FX_KEY) || "null") || {}); } catch (e) { return base; }
+})();
+
 function buildBuses(a) {
   master = a.createDynamicsCompressor();
   master.threshold.value = -11; master.knee.value = 12; master.ratio.value = 3.5; master.attack.value = .004; master.release.value = .18;
-  master.connect(a.destination);
+  const eqLow = a.createBiquadFilter(); eqLow.type = "lowshelf"; eqLow.frequency.value = 110; eqLow.gain.value = studioFx.eqLow || 0;
+  const eqMid = a.createBiquadFilter(); eqMid.type = "peaking"; eqMid.frequency.value = 1100; eqMid.Q.value = 1.0; eqMid.gain.value = studioFx.eqMid || 0;
+  const eqHigh = a.createBiquadFilter(); eqHigh.type = "highshelf"; eqHigh.frequency.value = 4200; eqHigh.gain.value = studioFx.eqHigh || 0;
+  const masterOut = a.createGain(); masterOut.gain.value = studioFx.master ?? 1;
+  const analyser = a.createAnalyser(); analyser.fftSize = 256; analyser.smoothingTimeConstant = .78;
+  master.connect(eqLow).connect(eqMid).connect(eqHigh).connect(masterOut).connect(analyser).connect(a.destination);
 
   const roomConv = a.createConvolver();
   roomConv.buffer = createRoomIR(a);
   const roomLp = a.createBiquadFilter(); roomLp.type = "lowpass"; roomLp.frequency.value = 3600;
-  const roomGain = a.createGain(); roomGain.gain.value = .24;
+  const roomGain = a.createGain(); roomGain.gain.value = studioFx.reverbOn === false ? 0 : (studioFx.reverb ?? .24);
   roomConv.connect(roomLp).connect(roomGain).connect(master);
 
   const sendRoom = (node, amt) => {
@@ -123,8 +142,8 @@ function buildBuses(a) {
   const busDelay = a.createGain();
   const delayNode = a.createDelay(2.0); delayNode.delayTime.value = .375;
   const dlyLp = a.createBiquadFilter(); dlyLp.type = "lowpass"; dlyLp.frequency.value = 2600;
-  const dlyFb = a.createGain(); dlyFb.gain.value = .28;
-  const dlyWet = a.createGain(); dlyWet.gain.value = .72;
+  const dlyFb = a.createGain(); dlyFb.gain.value = studioFx.delayFb ?? .28;
+  const dlyWet = a.createGain(); dlyWet.gain.value = studioFx.delayMix ?? .72;
   busDelay.connect(delayNode);
   delayNode.connect(dlyLp);
   dlyLp.connect(dlyFb).connect(delayNode);
@@ -156,10 +175,97 @@ function buildBuses(a) {
     metalAmp: busMetalAmp,
     delay: busDelay,
     delayNode,
+    dlyWet,
+    dlyFb,
+    roomConv,
+    roomGain,
+    eqLow,
+    eqMid,
+    eqHigh,
+    masterOut,
+    analyser,
+    analyserBuf: new Uint8Array(analyser.frequencyBinCount),
     bajo: busBajo,
     keys: busKeys,
     drums: busDrums,
   };
+}
+
+export function getStudioFx() { return { ...studioFx }; }
+export function setStudioFx(partial = {}) {
+  studioFx = Object.assign({}, studioFx, partial);
+  try { localStorage.setItem(FX_KEY, JSON.stringify(studioFx)); } catch (e) {}
+  if (ac && buses) {
+    const t = ac.currentTime;
+    buses.eqLow?.gain.setTargetAtTime(Math.max(-10, Math.min(10, +studioFx.eqLow || 0)), t, .03);
+    buses.eqMid?.gain.setTargetAtTime(Math.max(-10, Math.min(10, +studioFx.eqMid || 0)), t, .03);
+    buses.eqHigh?.gain.setTargetAtTime(Math.max(-10, Math.min(10, +studioFx.eqHigh || 0)), t, .03);
+    buses.masterOut?.gain.setTargetAtTime(Math.max(.2, Math.min(1.4, +studioFx.master || 1)), t, .03);
+    buses.roomGain?.gain.setTargetAtTime(studioFx.reverbOn === false ? 0 : Math.max(0, Math.min(.85, +studioFx.reverb || 0)), t, .03);
+    buses.dlyWet?.gain.setTargetAtTime(Math.max(0, Math.min(1.2, +studioFx.delayMix || 0)), t, .03);
+    buses.dlyFb?.gain.setTargetAtTime(Math.max(0, Math.min(.68, +studioFx.delayFb || 0)), t, .03);
+  }
+  return getStudioFx();
+}
+export function applyStudioPreset(id) {
+  const p = STUDIO_PRESETS.find(x => x.id === id);
+  return p ? setStudioFx(p) : getStudioFx();
+}
+export function getAudioLevels(bars = 24) {
+  const out = new Array(bars).fill(0);
+  if (!ac || !buses?.analyser || !buses.analyserBuf) return out;
+  buses.analyser.getByteFrequencyData(buses.analyserBuf);
+  const src = buses.analyserBuf, step = Math.max(1, Math.floor((src.length * .65) / bars));
+  for (let i = 0; i < bars; i++) {
+    let sum = 0;
+    for (let k = 0; k < step; k++) sum += src[Math.min(src.length - 1, i * step + k)];
+    out[i] = Math.min(1, (sum / step) / 220);
+  }
+  return out;
+}
+
+/* ---- Monitor de Guitarra en Vivo (interfaz de audio / micrófono con audífonos) ---- */
+const liveAmp = { on: false, stream: null, nodes: [], tone: "crunch", drive: 5, level: .7 };
+export const isLiveAmpOn = () => liveAmp.on;
+export function setLiveAmpParams(opts = {}) {
+  Object.assign(liveAmp, opts);
+  if (!liveAmp.on || !ac) return;
+  const t = ac.currentTime;
+  if (liveAmp.shaper) liveAmp.shaper.curve = distortionCurve(liveAmp.tone === "limpia" || liveAmp.tone === "chorus" ? 1.15 : liveAmp.tone === "metal" ? Math.max(4, liveAmp.drive * 1.1) : Math.max(2, liveAmp.drive * .75));
+  if (liveAmp.outGain) liveAmp.outGain.gain.setTargetAtTime(Math.max(.05, Math.min(1.3, liveAmp.level)), t, .03);
+  if (liveAmp.inGain) liveAmp.inGain.gain.setTargetAtTime(liveAmp.tone === "limpia" || liveAmp.tone === "chorus" ? 1.1 : .8 + liveAmp.drive * .22, t, .03);
+}
+export async function startLiveAmp(opts = {}) {
+  Object.assign(liveAmp, opts);
+  stopLiveAmp();
+  const a = ctx();
+  if (!a || !buses || !navigator.mediaDevices?.getUserMedia) return false;
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const src = a.createMediaStreamSource(st);
+    const inGain = a.createGain();
+    const shaper = a.createWaveShaper(); shaper.oversample = "2x";
+    const hp = a.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 85;
+    const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = liveAmp.tone === "metal" ? 4300 : 5200;
+    const outGain = a.createGain();
+    src.connect(inGain).connect(shaper).connect(hp).connect(lp).connect(outGain);
+    const dest = liveAmp.tone === "chorus" ? buses.chorus : liveAmp.tone === "metal" ? buses.metalSample : liveAmp.tone === "crunch" ? buses.crunchSample : buses.limpia;
+    outGain.connect(dest);
+    liveAmp.stream = st;
+    liveAmp.inGain = inGain; liveAmp.shaper = shaper; liveAmp.outGain = outGain;
+    liveAmp.nodes = [src, inGain, shaper, hp, lp, outGain];
+    liveAmp.on = true;
+    setLiveAmpParams(opts);
+    return true;
+  } catch (e) {
+    stopLiveAmp();
+    return false;
+  }
+}
+export function stopLiveAmp() {
+  try { liveAmp.nodes.forEach(n => n.disconnect()); } catch (e) {}
+  try { liveAmp.stream?.getTracks().forEach(t => t.stop()); } catch (e) {}
+  liveAmp.nodes = []; liveAmp.stream = null; liveAmp.inGain = null; liveAmp.shaper = null; liveAmp.outGain = null; liveAmp.on = false;
 }
 
 export function setDelayBpm(bpm = 100, beats = .75) {

@@ -4,6 +4,7 @@ import { listRecordings, getRecording, deleteRecording, renameRecording, fmtDur,
 const PATS = Object.fromEntries(PATTERNS.map(p => [p.id, p.nombre]));
 import { LEVELS, goalDone, toggleGoal, currentLevel, levelProgress, CATS, DIFF, difficulty, EXTRA_GOALS, EXTRA_AREAS, extraProgress, dueReviews, isDueReview, markReviewed } from "../plan.js";
 import { tabForSong } from "../tabs/biblioteca.js";
+import { skillRadar, renderRadarSVG, guitaristProfile } from "../coach.js";
 
 let root;
 const ESTADOS = { pendiente: "Por aprender", practicando: "Practicando", dominada: "Dominada" };
@@ -18,6 +19,7 @@ export function onShow(opts = {}) {
 function render() {
   const total = data.sesiones.reduce((a, s) => a + (s.min || 0), 0);
   const cur = currentLevel();
+  const radar = skillRadar(), prof = guitaristProfile();
   root.innerHTML = `
   <div class="stats">
     <div class="stat"><b>${total >= 120 ? (total / 60).toFixed(1) : total}</b><span>${total >= 120 ? "horas" : "minutos"} en total</span></div>
@@ -27,6 +29,17 @@ function render() {
 
   <div class="cols">
   <div class="col">
+  <div class="panel" id="perfilPanel">
+    <div class="row between"><div class="label">Perfil de Guitarrista</div><span class="chip acc">${esc(prof.rank)} · ${prof.xp} XP</span></div>
+    <div class="stack" style="gap:4px">
+      <div class="row between note"><span>${prof.nextRank ? `Siguiente rango: <b>${esc(prof.nextRank)}</b>` : "¡Rango máximo alcanzado!"}</span><span class="num">${prof.xp}${prof.nextRank ? " / " + prof.nextXp : ""} XP</span></div>
+      <div class="bar"><div style="width:${prof.pct}%"></div></div>
+    </div>
+    <div class="radar-wrap">${renderRadarSVG(radar)}</div>
+    <div class="row between"><div class="label">Logros (${prof.badgesDone}/${prof.badges.length})</div><span class="note">Promedio: ${radar.avg}/100</span></div>
+    <div class="badge-grid">${prof.badges.map(b => `<div class="badge-item ${b.done ? "done" : ""}" title="${esc(b.desc)}"><span class="bi-ic">${b.icon}</span><div><b>${esc(b.name)}</b><small>${esc(b.desc)}</small></div></div>`).join("")}</div>
+  </div>
+
   <div class="panel">
     <div class="row between"><div class="label">Minutos por día · últimas 2 semanas</div><span class="chip">${weekTotal()} min esta semana</span></div>
     <div class="chart">${dailyChart()}</div>

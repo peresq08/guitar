@@ -2,7 +2,7 @@ import { data, save, dayKey, $ } from "../store.js";
 import { NOTES, NOTES_ES, STD, STRING_NAMES } from "../chords.js";
 import * as A from "../audio.js";
 
-let root, loop = null, lock = -1, hist = [], okSince = 0, tuned = new Set(), doneChime = false;
+let root, loop = null, lock = -1, hist = [], trace = [], chromatic = false, okSince = 0, tuned = new Set(), doneChime = false;
 
 // Afinaciones (MIDI de la 6ª a la 1ª cuerda)
 export const TUNINGS = [
@@ -32,7 +32,9 @@ export function mount(el) {
   <div class="col">
   <div class="panel tuner screen">
     <div class="row between" style="gap:10px;flex-wrap:wrap">
-      <select id="tTuning" aria-label="Afinación" style="flex:1 1 240px"></select>
+      <select id="tTuning" aria-label="Afinación" style="flex:1 1 200px"></select>
+      <button class="btn small" id="tPlayAll" title="Escuchar las 6 cuerdas en orden para afinar de oído">▶ 6 cuerdas</button>
+      <label class="chip-toggle" title="Afina cualquier nota cromática libremente"><input type="checkbox" id="tChrom"> Cromático</label>
       <span class="label" id="tTuneNotes"></span>
     </div>
     <svg viewBox="0 0 300 170" aria-hidden="true">
@@ -46,6 +48,7 @@ export function mount(el) {
     </svg>
     <div class="note-name" id="tNote">–</div>
     <div class="num muted" id="tInfo">Activa el micrófono y toca una cuerda</div>
+    <canvas id="tTrace" class="tuner-trace" width="420" height="54" aria-label="Estabilidad de afinación en cents"></canvas>
     <div class="strings" id="tStrings"></div>
     <p class="note" id="tHint">Detecta la cuerda sola. Toca una cuerda de arriba para fijarla y escuchar su tono de referencia.</p>
     <div class="tuner-ready" id="tReady" hidden><span>¡Guitarra afinada! Todas las cuerdas listas.</span><button class="btn small primary" id="tGoHoy">Ir a practicar</button></div>
@@ -67,9 +70,15 @@ export function mount(el) {
   </div>`;
   $("#tStart", el).onclick = start;
   $("#tGoHoy", el).onclick = () => window.dispatchEvent(new CustomEvent("riff:go", { detail: { view: "hoy" } }));
+  $("#tPlayAll", el).onclick = () => {
+    const a = A.ctx(); if (!a) return;
+    const t0 = a.currentTime + .04;
+    TUN().forEach((m, i) => A.pluck(m, t0 + i * .34, .4, 1.4, { tone: "acustica" }));
+  };
+  $("#tChrom", el).onchange = e => { chromatic = e.target.checked; if (chromatic) lock = -1; paintStrings(-1, false); };
   const sel = $("#tTuning", el);
-  sel.onchange = () => { data.ajustes.afinacion = sel.value; save(); lock = -1; tuned.clear(); doneChime = false; $("#tReady", el).hidden = true; paintTuning(); };
-  paintTuning();
+  sel.onchange = () => { data.ajustes.afinacion = sel.value; save(); lock = -1; trace = []; tuned.clear(); doneChime = false; $("#tReady", el).hidden = true; paintTuning(); drawTrace(); };
+  paintTuning(); drawTrace();
   $("#tA4", el).onchange = e => { const v = Math.min(450, Math.max(430, +e.target.value || 440)); data.ajustes.a4 = v; save(); };
 }
 function paintTuning() {
@@ -111,6 +120,22 @@ function paintStrings(cur, ok) {
     b.classList.toggle("tuned", isTuned);
   });
 }
+function drawTrace() {
+  const cv = $("#tTrace", root); if (!cv) return;
+  const g = cv.getContext("2d"), w = cv.width, h = cv.height, mid = h / 2;
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = "rgba(65,209,132,.14)"; g.fillRect(0, mid - h * .1, w, h * .2);
+  g.strokeStyle = "rgba(255,255,255,.16)"; g.beginPath(); g.moveTo(0, mid); g.lineTo(w, mid); g.stroke();
+  if (trace.length < 2) return;
+  g.lineWidth = 2.2; g.lineJoin = "round"; g.beginPath();
+  trace.forEach((c, i) => {
+    const x = (i / 44) * w, y = mid - (Math.max(-50, Math.min(50, c)) / 50) * (h * .44);
+    if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+  });
+  const last = trace[trace.length - 1];
+  g.strokeStyle = Math.abs(last) < 5 ? "#41d184" : "#f2a33a";
+  g.stroke();
+}
 function tick() {
   if (root.hidden) return;
   const p = A.pitch();
@@ -122,11 +147,12 @@ function tick() {
   const f = [...hist].sort((a, b) => a - b)[Math.floor(hist.length / 2)];
   const a4 = data.ajustes.a4, midi = 69 + 12 * Math.log2(f / a4);
   let target, cents;
-  let s = lock;
+  let s = chromatic ? -1 : lock;
   const T = TUN();
-  if (s < 0) { let best = 99; T.forEach((m, i) => { const d = Math.abs(midi - m); if (d < best) { best = d; s = i; } }); if (best > 3) s = -1; }
+  if (!chromatic && s < 0) { let best = 99; T.forEach((m, i) => { const d = Math.abs(midi - m); if (d < best) { best = d; s = i; } }); if (best > 3) s = -1; }
   if (s >= 0) { target = T[s]; cents = (midi - target) * 100; }
   else { target = Math.round(midi); cents = (midi - target) * 100; }
+  trace.push(cents); if (trace.length > 45) trace.shift(); drawTrace();
   const pc = ((target % 12) + 12) % 12, oct = Math.floor(target / 12) - 1;
   const clamped = Math.max(-50, Math.min(50, cents));
   $("#tNeedle", root).setAttribute("transform", `rotate(${clamped * 1.5} 150 150)`);

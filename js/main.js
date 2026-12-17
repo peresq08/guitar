@@ -12,6 +12,7 @@ import * as acordes from "./views/acordes.js";
 import * as progreso from "./views/progreso.js";
 import { openQuickJump } from "./ui/quickjump.js";
 import { openSlowdowner } from "./ui/slowdowner.js";
+import { openPedalboard } from "./ui/pedalboard.js";
 
 const VIEWS = { hoy, practicar, afinador, acordes, progreso };
 let current = "hoy";
@@ -61,6 +62,7 @@ onRecState(st => $$("[data-rec]").forEach(b => {
 }));
 $("#navToggle").onclick = () => setNavMini(!root.classList.contains("nav-mini"));
 $("#tgSlow").onclick = () => openSlowdowner();
+$("#tgPedal").onclick = () => openPedalboard();
 $("#tgSide").onclick = () => setSideHidden(!root.classList.contains("side-hidden"));
 $("#tgFocus").onclick = () => setFocus(true);
 $("#focusExit").onclick = () => setFocus(false);

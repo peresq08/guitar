@@ -1,7 +1,7 @@
 // Secuencias de acordes: arma la progresión de una canción y practica los cambios en orden, con clic,
 // banda virtual multipista, tempo automático y calificación por micrófono acorde por acorde.
 import { data, save, tabs, saveTabs, toast, esc, practiceStart, practiceEnd, $ } from "../store.js";
-import { CHORDS, STD, diagram, chordRootMidi } from "../chords.js";
+import { CHORDS, STD, diagram, chordRootMidi, transposeChord, findBestCapo } from "../chords.js";
 import * as A from "../audio.js";
 import { classify, chordTemplate } from "../detect.js";
 import { Highway, Feedback, ChordJudge, swapText } from "../ui/highway.js";
@@ -374,7 +374,17 @@ function render() {
 }
 function strip(active) {
   const q = cur();
-  $("#sqStrip", el).innerHTML = q.acordes.map((a, i) => `${a.sec ? `<em class="sec-tag">${esc(a.sec)}</em>` : ""}<span class="${i === active ? "on" : ""}">${esc(a.c)}<small>${a.t}</small></span>`).join("") || `<span class="muted">Sin acordes</span>`;
+  const box = $("#sqStrip", el);
+  box.innerHTML = q.acordes.map((a, i) => `${a.sec ? `<em class="sec-tag">${esc(a.sec)}</em>` : ""}<span class="${i === active ? "on" : ""}" data-ch="${esc(a.c)}" title="Haz clic para escuchar ${esc(a.c)}">${esc(a.c)}<small>${a.t}</small></span>`).join("") || `<span class="muted">Sin acordes</span>`;
+  box.querySelectorAll("[data-ch]").forEach(sp => sp.onclick = () => {
+    if (P.run || LRN.run) return;
+    const ch = sp.dataset.ch;
+    if (CHORDS[ch]) {
+      const song = (data.canciones || []).find(s => s.id === q.cancion);
+      A.strum(CHORDS[ch].f, 0, { shift: capoOf(q), tone: resolveTone(bandCfg(), q, song, ch), vol: .3 });
+      stageShow(ch, null);
+    }
+  });
 }
 function renderTempo() {
   const q = cur(), auto = q.auto !== false;
@@ -532,6 +542,14 @@ function renderEditor() {
       <div class="row"><button class="btn small" id="qImportWeb" title="Extraer acordes y tabs de una página web o texto">Importar web</button><button class="btn small" id="qNew">Nueva</button><button class="btn small" id="qDel">Borrar</button></div></div>
     <label class="field" for="qName">Nombre<input type="text" id="qName" maxlength="60" value="${esc(q.nombre)}"></label>
     <label class="field" for="qSong">Canción del repertorio (opcional)<select id="qSong"><option value="">Ninguna</option>${songs}</select></label>
+    <div class="row between" style="gap:6px;flex-wrap:wrap">
+      <span class="note">Tonalidad</span>
+      <span class="row" style="gap:6px">
+        <button class="btn small" id="qTrDown" title="Bajar 1 semitono">−1 st</button>
+        <button class="btn small" id="qTrUp" title="Subir 1 semitono">+1 st</button>
+        <button class="btn small" id="qEasyCapo" title="Busca automáticamente el capo con acordes abiertos más fáciles">✨ Capo fácil</button>
+      </span>
+    </div>
     <div class="stack" style="gap:6px">
       <div class="label">Acordes en orden · t = tiempos</div>
       ${q.acordes.length ? `<ol class="seqlist">${q.acordes.map((a, i) => `
@@ -558,6 +576,23 @@ function renderEditor() {
   const mutate = fn => { if (P.run) { toast("Detén la ronda para editar"); return; } fn(); save(); strip(-1); idle(); renderEditor(); };
   $("#qName", box).onchange = e => mutate(() => { q.nombre = e.target.value.trim() || "Sin nombre"; $("#sqTitle", el).textContent = q.nombre; render(); });
   $("#qSong", box).onchange = e => mutate(() => { q.cancion = e.target.value || null; render(); });
+  const doTranspose = semis => mutate(() => {
+    q.acordes.forEach(a => { a.c = transposeChord(a.c, semis); });
+    toast(semis > 0 ? "Secuencia transpuesta +1 semitono" : "Secuencia transpuesta −1 semitono");
+  });
+  $("#qTrDown", box).onclick = () => doTranspose(-1);
+  $("#qTrUp", box).onclick = () => doTranspose(1);
+  $("#qEasyCapo", box).onclick = () => {
+    if (P.run) { toast("Detén la ronda para simplificar"); return; }
+    const best = findBestCapo(q.acordes.map(a => a.c));
+    if (!best.total) return;
+    if (best.capo === 0) { toast("Esta secuencia ya está en su posición más cómoda sin capo"); return; }
+    q.acordes.forEach((a, i) => { a.c = best.transposed[i]; });
+    q.capo = Math.min(7, (capoOf(q) + best.capo) % 12);
+    q.capoManual = true;
+    save(); render();
+    toast(`Simplificada con Capo ${q.capo} (${best.easyCount}/${best.total} acordes abiertos)`);
+  };
   box.querySelectorAll("[data-beats]").forEach(s => s.onchange = () => mutate(() => q.acordes[+s.dataset.beats].t = +s.value));
   box.querySelectorAll("[data-up]").forEach(b => b.onclick = () => mutate(() => { const i = +b.dataset.up; [q.acordes[i - 1], q.acordes[i]] = [q.acordes[i], q.acordes[i - 1]]; }));
   box.querySelectorAll("[data-down]").forEach(b => b.onclick = () => mutate(() => { const i = +b.dataset.down; [q.acordes[i + 1], q.acordes[i]] = [q.acordes[i], q.acordes[i + 1]]; }));

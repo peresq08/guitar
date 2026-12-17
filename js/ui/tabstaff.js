@@ -345,6 +345,7 @@ export function fretMini(tab, cur, next, shape = null) {
   const W = 46, H = 15, L = 26, T = 14, width = L + span * W + 8, height = T + (S - 1) * H + 22;
   const X = f => f === 0 ? L - 12 : L + (f - start) * W + W / 2;
   let svg = `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" aria-hidden="true" class="fretmini">`;
+  svg += `<rect x="${L}" y="${T - 2}" width="${span * W}" height="${(S - 1) * H + 4}" rx="3" fill="rgba(255,255,255,.03)"/>`;
   if (start === 1) svg += `<rect x="${L - 3}" y="${T - 1}" width="4" height="${(S - 1) * H + 2}" fill="rgba(255,255,255,.75)"/>`;
   for (let k = 0; k <= span; k++) svg += `<line x1="${L + k * W}" y1="${T}" x2="${L + k * W}" y2="${T + (S - 1) * H}" stroke="rgba(255,255,255,.22)"/>`;
   for (let s = 0; s < S; s++) svg += `<line x1="${L}" y1="${T + s * H}" x2="${L + span * W}" y2="${T + s * H}" stroke="rgba(255,255,255,${.25 + s * .05})" stroke-width="${1 + s * .25}"/>`;
@@ -352,7 +353,7 @@ export function fretMini(tab, cur, next, shape = null) {
   for (let k = 0; k < span; k++) svg += `<text x="${L + k * W + W / 2}" y="${height - 3}" text-anchor="middle" font-size="10" font-family="JetBrains Mono, monospace" fill="rgba(255,255,255,.45)">${start + k}</text>`;
   for (const n of ghost) { if (n[1] === 0) svg += `<circle cx="${X(0)}" cy="${T + n[0] * H}" r="5" fill="none" stroke="rgba(255,196,107,.35)" stroke-width="1.4"/>`; else svg += `<circle cx="${X(n[1])}" cy="${T + n[0] * H}" r="7.5" fill="rgba(255,196,107,.18)" stroke="rgba(255,196,107,.35)"/>`; }
   for (const s2 of (shape ? shape.pos.map((f, s) => f == null ? s : -1).filter(s => s >= 0) : [])) svg += `<text x="${L - 12}" y="${T + s2 * H + 4}" text-anchor="middle" font-size="11" fill="rgba(255,255,255,.35)">×</text>`;
-  for (const n of next || []) { if (n[3].includes("x") || (cur || []).some(c => c[0] === n[0] && c[1] === n[1])) continue; svg += `<circle cx="${X(n[1])}" cy="${T + n[0] * H}" r="7" fill="none" stroke="rgba(242,163,58,.7)" stroke-width="1.6" stroke-dasharray="${n[1] === 0 ? "2 2" : "0"}"/>`; }
+  for (const n of next || []) { if (n[3].includes("x") || (cur || []).some(c => c[0] === n[0] && c[1] === n[1])) continue; svg += `<circle cx="${X(n[1])}" cy="${T + n[0] * H}" r="7" fill="rgba(95,180,255,.14)" stroke="rgba(95,180,255,.85)" stroke-width="1.7" stroke-dasharray="${n[1] === 0 ? "2 2" : "0"}"/>`; }
   for (const n of cur || []) {
     if (n[3].includes("x")) { svg += `<text x="${L - 12}" y="${T + n[0] * H + 4}" text-anchor="middle" font-size="12" fill="#ff5c4f" font-weight="700">×</text>`; continue; }
     const cx = X(n[1]), cy = T + n[0] * H;

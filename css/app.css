@@ -1056,3 +1056,69 @@ select optgroup{font-weight:700;color:var(--muted)}
 .sd-head{position:absolute;top:0;bottom:0;width:3px;transform:translateX(-50%);background:#fff;box-shadow:0 0 8px rgba(255,255,255,.8);pointer-events:none}
 .sd-presets{display:flex;flex-wrap:wrap;gap:6px}
 .sd-presets button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+
+/* =====================================================================
+   v6.0 · Estética Boutique Studio, Pedalera, Diapasón Interactivo y Coach
+   ===================================================================== */
+.panel{box-shadow:0 4px 18px -10px rgba(0,0,0,.38);transition:border-color .15s,box-shadow .15s}
+.btn{transition:transform .08s ease,border-color .14s,background .14s,box-shadow .14s}
+.btn:active:not(:disabled){transform:translateY(1px)}
+.btn.primary{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 108%,#fff 8%),var(--accent));box-shadow:0 2px 10px -3px color-mix(in srgb,var(--accent) 55%,transparent)}
+.btn.primary:hover:not(:disabled){filter:brightness(1.06)}
+
+/* Pedalera y Rack de Estudio */
+.pb-top{display:flex;flex-direction:column;gap:10px}
+.pb-viz{width:100%;height:58px;border-radius:12px;background:linear-gradient(180deg,#0b0f14,#121821);border:1px solid var(--line);display:block}
+.pb-presets{display:flex;flex-wrap:wrap;gap:6px}
+.pb-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media (max-width:680px){ .pb-grid{grid-template-columns:1fr} }
+.pb-pedal{display:flex;flex-direction:column;gap:9px;padding:12px 14px;border-radius:14px;border:1px solid var(--line);background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.015));position:relative}
+.pb-pedal.eq{border-top:3px solid #f2a33a}
+.pb-pedal.rev{border-top:3px solid #4ea6ff}
+.pb-pedal.dly{border-top:3px solid #41d184}
+.pb-pedal.live{border-top:3px solid #ff6a4a}
+.pb-head{display:flex;align-items:center;gap:8px;font-family:var(--display);letter-spacing:.05em}
+.pb-head b{font-size:1.05rem}
+.pb-head small{margin-left:auto;color:var(--muted);font-family:var(--mono);font-size:.72rem}
+.pb-led{width:9px;height:9px;border-radius:50%;background:rgba(255,255,255,.16);flex:0 0 auto;transition:background .15s,box-shadow .15s}
+.pb-pedal.eq .pb-led.on{background:#f2a33a;box-shadow:0 0 9px #f2a33a}
+.pb-pedal.rev .pb-led.on{background:#4ea6ff;box-shadow:0 0 9px #4ea6ff}
+.pb-pedal.dly .pb-led.on{background:#41d184;box-shadow:0 0 9px #41d184}
+.pb-pedal.live .pb-led.on{background:#ff5c4f;box-shadow:0 0 10px #ff5c4f}
+.pb-knob{display:grid;grid-template-columns:76px 1fr 56px;gap:8px;align-items:center;font-size:.85rem}
+.pb-knob span{color:var(--muted);font-weight:600}
+.pb-knob input{width:100%;accent-color:var(--accent)}
+.pb-knob b{font-family:var(--mono);font-size:.78rem;text-align:right}
+
+/* Diapasón tocable + Identificador de acordes */
+.fb-note{cursor:pointer;transition:transform .12s ease}
+.fb-note:hover circle{filter:brightness(1.2) drop-shadow(0 0 5px var(--accent))}
+.fb-note.pop circle{stroke:#fff;stroke-width:2.6;filter:drop-shadow(0 0 10px var(--accent))}
+.cf-grid{display:flex;flex-direction:column;gap:5px;padding:10px;border-radius:12px;background:var(--panel2);border:1px solid var(--line)}
+.cf-row{display:grid;grid-template-columns:24px repeat(6,minmax(0,1fr));gap:5px;align-items:center}
+.cf-str{font-family:var(--mono);font-weight:700;font-size:.82rem;color:var(--muted);text-align:center}
+.cf-cell{height:32px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--muted);font:700 .8rem var(--mono);cursor:pointer;transition:all .12s}
+.cf-cell.open{border-style:dashed}
+.cf-cell:hover{border-color:var(--accent);color:var(--ink)}
+.cf-cell.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);box-shadow:0 0 10px -2px var(--accent)}
+.cf-res{padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.03);border:1px solid var(--line)}
+.cf-main{font-family:var(--display);font-size:1.75rem;line-height:1;color:var(--accent)}
+
+/* Strip clicable en Secuencias */
+#sqStrip span[data-ch]{cursor:pointer;transition:border-color .12s,background .12s,transform .08s}
+#sqStrip span[data-ch]:hover{border-color:var(--accent);background:var(--soft);transform:translateY(-1px)}
+
+/* Coach Inteligente, Radar de Habilidades y Logros */
+.coach-card{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 10%,var(--panel)),var(--panel))}
+.radar-wrap{display:flex;justify-content:center;padding:4px 0}
+.radar-svg{width:min(290px,100%);height:auto;display:block}
+.badge-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+@media (max-width:520px){ .badge-grid{grid-template-columns:1fr} }
+.badge-item{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:11px;border:1px solid var(--line);background:var(--panel2);opacity:.52;filter:grayscale(.7);transition:opacity .15s,border-color .15s}
+.badge-item.done{opacity:1;filter:none;border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 11%,var(--panel)),var(--panel2))}
+.badge-item .bi-ic{font-size:1.35rem;line-height:1;flex:0 0 auto}
+.badge-item b{display:block;font-size:.88rem;line-height:1.15}
+.badge-item small{display:block;font-size:.75rem;color:var(--muted);line-height:1.2}
+
+/* Trazo de estabilidad del afinador */
+.tuner-trace{width:100%;max-width:420px;height:54px;border-radius:10px;border:1px solid var(--line);background:rgba(0,0,0,.22);display:block;margin:2px auto}

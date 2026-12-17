@@ -1,5 +1,6 @@
 import { data, save, logSession, bestFor, toast, esc, $, setRoutineRunning, dayKey, minutesOn } from "../store.js";
 import { currentLevel, levelProgress, nextGoal, buildRoutine, LEVELS, EXTRA_GOALS, dueReviews, markReviewed } from "../plan.js";
+import { guitaristProfile, dailyCoachAction } from "../coach.js";
 import { tabForSong } from "../tabs/biblioteca.js";
 import { diagram } from "../chords.js";
 import { chime, ctx, keepAwake } from "../audio.js";
@@ -72,6 +73,7 @@ function render() {
   const goalMin = data.ajustes.rutinaMin || 30;
   const tunedToday = data.ajustes.ultimoAfinado === dayKey(new Date());
   const reviews = dueReviews().slice(0, 3);
+  const prof = guitaristProfile(), coach = dailyCoachAction();
   root.innerHTML = `
   <div class="cols" style="--cols:minmax(0,1.55fr) minmax(0,1fr)">
   <div class="col">
@@ -112,6 +114,18 @@ function render() {
   </div>
   </div>
   <div class="col">
+  <div class="panel coach-card">
+    <div class="row between"><div class="label">Coach Inteligente</div><span class="chip acc">${esc(prof.rank)} · ${prof.xp} XP</span></div>
+    <div class="stack" style="gap:4px">
+      <h3>${esc(coach.title)}</h3>
+      <p class="note">${esc(coach.reason)}</p>
+    </div>
+    <div class="row" style="gap:8px">
+      <button class="btn small primary" id="hCoachGo">${esc(coach.cta)}</button>
+      <button class="btn small" id="hWarmup" title="Ejercicio rápido de digitación para soltar los dedos">⚡ Calentamiento 2 min</button>
+    </div>
+  </div>
+
   <div class="panel m-first">
     <div class="hero">
       ${ring(d, t)}
@@ -161,6 +175,9 @@ function render() {
 function bind() {
   $("#hViewPlan", root).onclick = () => goTo("progreso", { focus: "camino" });
   $("#hTune", root).onclick = () => goTo("afinador");
+  const coach = dailyCoachAction();
+  $("#hCoachGo", root)?.addEventListener("click", () => goTo(coach.view, coach.opts || {}));
+  $("#hWarmup", root)?.addEventListener("click", () => goTo("practicar", { tab: "tabs", tabId: "ej-cromatico", tabMode: "tempo" }));
   const b = R.blocks[R.i];
   $("#hTab", root)?.addEventListener("click", () => { const tb = tabForSong(b.song.titulo); if (tb) goTo("practicar", { tab: "tabs", tabId: tb.id }); });
   $("#hStrum", root)?.addEventListener("click", () => goTo("practicar", { tab: "rasgueo", pattern: b.song.rasgueo }));

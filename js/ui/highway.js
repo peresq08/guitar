@@ -149,18 +149,27 @@ export class Highway {
       g.globalAlpha = fade(x); g.fillStyle = k.status === "extra" ? C.bad : "rgba(255,255,255,.75)"; g.fillRect(Math.round(x) - 1, laneB.y + 2, 2, laneB.h - 4); g.globalAlpha = 1;
     }
     // Línea de "ahora" con brillo
-    const glow = g.createLinearGradient(nx - 26, 0, nx + 26, 0);
-    glow.addColorStop(0, "rgba(242,163,58,0)"); glow.addColorStop(.5, "rgba(242,163,58,.18)"); glow.addColorStop(1, "rgba(242,163,58,0)");
-    g.fillStyle = glow; g.fillRect(nx - 26, 14, 52, h - 14);
-    g.shadowColor = C.accent; g.shadowBlur = 12; g.fillStyle = C.accent; g.fillRect(nx - 1.5, 14, 3, h - 14); g.shadowBlur = 0;
+    const glow = g.createLinearGradient(nx - 30, 0, nx + 30, 0);
+    glow.addColorStop(0, "rgba(242,163,58,0)"); glow.addColorStop(.5, "rgba(242,163,58,.22)"); glow.addColorStop(1, "rgba(242,163,58,0)");
+    g.fillStyle = glow; g.fillRect(nx - 30, 14, 60, h - 14);
+    g.shadowColor = C.accent; g.shadowBlur = 14; g.fillStyle = C.accent; g.fillRect(nx - 1.5, 14, 3, h - 14); g.shadowBlur = 0;
     g.beginPath(); g.moveTo(nx - 6, 14); g.lineTo(nx + 6, 14); g.lineTo(nx, 21); g.closePath(); g.fill();
-    // Destellos
-    const tnow = performance.now();
+    g.font = `700 8.5px Barlow, system-ui, sans-serif`; g.textAlign = "center"; g.fillStyle = C.accent; g.fillText("AHORA", nx, 9);
+    // Destellos y chispas al acertar
+    const tnow = performance.now(), cy = laneA.y + laneA.h / 2;
     (this.bursts || []).forEach(b => {
-      const p = (tnow - b.at) / 450; if (p > 1) return;
+      const p = (tnow - b.at) / 480; if (p > 1) return;
       const col = b.kind === "ok" ? C.good : b.kind === "wrong" ? C.bad : b.kind === "miss" ? C.muted : C.warn;
       g.globalAlpha = 1 - p; g.strokeStyle = col; g.lineWidth = 3 * (1 - p) + .5;
-      g.beginPath(); g.arc(nx, laneA.y + laneA.h / 2, 8 + p * 30, 0, Math.PI * 2); g.stroke(); g.globalAlpha = 1;
+      g.beginPath(); g.arc(nx, cy, 8 + p * 34, 0, Math.PI * 2); g.stroke();
+      if (b.kind === "ok") {
+        g.fillStyle = col;
+        for (let s = 0; s < 6; s++) {
+          const ang = (s / 6) * Math.PI * 2 + p * .6, rr = 12 + p * 36;
+          g.beginPath(); g.arc(nx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr, 2.4 * (1 - p) + .5, 0, Math.PI * 2); g.fill();
+        }
+      }
+      g.globalAlpha = 1;
     });
   }
 }
