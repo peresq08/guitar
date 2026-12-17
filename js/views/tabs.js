@@ -814,7 +814,7 @@ function playBacking(x, when, t) {
   if (x.tipo === "bateria") { for (const m of x.ms) drum(m, when, v); return; }
   const sh = backingShift(t);
   if (x.tipo === "bajo") { A.bass(x.ms[0] + sh, when, Math.max(.12, Math.min(x.d, 1.6)), .78 * v); return; }
-  if (x.tipo === "teclado") { A.pad(x.ms.map(m => m + sh), when, Math.max(.25, Math.min(x.d, 3.2)), .68 * v); return; }
+  if (x.tipo === "teclado") { A.pad(x.ms.map(m => m + sh), when, Math.max(.25, Math.min(x.d * .8, 1.55)), .48 * v); return; }
   if (x.tipo === "voz") { x.ms.forEach(m => A.beep(mtof(m + sh), Math.max(.18, Math.min(x.d, 1.6)), when, .05 * v, "triangle")); return; }
   x.ms.forEach((m, q) => A.pluck(m + sh, when + q * .014, .16 * v, Math.min(2.2, x.d + .2), { tone: x.tone || "acustica", pan: -.22 }));
 }

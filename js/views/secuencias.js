@@ -190,7 +190,7 @@ function previewSequence(q, keyId) {
     const ch = chords[ci], nx = chords[(ci + 1) % chords.length];
     const beats = Math.min(4, Math.max(2, ch.t || 4));
     for (let s = 0; s < beats * spb; s++) {
-      slots.push({ c: ch.c, nextC: nx.c, stepInBar: s % (4 * spb), isStart: ci === 0 && s === 0 });
+      slots.push({ c: ch.c, nextC: nx.c, stepInBar: s % (4 * spb), isStart: ci === 0 && s === 0, chordStart: s === 0, chordDur: beats * spb * slot });
     }
   }
   const totalSlots = Math.min(slots.length, spb * 16);
@@ -213,6 +213,8 @@ function previewSequence(q, keyId) {
         bass: cfg.bass,
         keys,
         chordMidis: keys ? chordMidisOf(sl.c, shift) : null,
+        chordStart: sl.chordStart,
+        chordDur: sl.chordDur,
         nextRoot: chordRootMidi(sl.nextC) + shift,
         isSectionStart: sl.isStart,
         isFillBar: idx >= totalSlots - spb * 4,
@@ -682,6 +684,8 @@ function tick() {
           bass: P.cfg.bass,
           keys: P.bandKeys,
           chordMidis: P.bandKeys ? chordMidisOf(seg.c, P.shift) : null,
+          chordStart: isSegFirstSlot,
+          chordDur: Math.max(.3, seg.t1 - seg.t0),
           nextRoot: nextSeg ? chordRootMidi(nextSeg.c) + P.shift : null,
           isSectionStart: isSegFirstSlot && !!seg.secStart,
           isFillBar: barNum % 4 === 3,

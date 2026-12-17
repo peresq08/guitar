@@ -1,5 +1,5 @@
 // Funciona sin conexión: guarda la app y las fuentes en caché.
-const VERSION = "riff-v5.1.0";
+const VERSION = "riff-v5.1.1";
 const FILES = [
   "./", "index.html", "css/app.css", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
   "js/main.js", "js/detect.js", "js/store.js", "js/audio.js", "js/soundfont.js", "js/desktop.js", "js/chords.js", "js/plan.js",

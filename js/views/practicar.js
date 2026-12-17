@@ -404,7 +404,7 @@ function jamSchedule() {
       const len = s.bassPat === "half" ? 60 / J.bpm * 1.9 : s.bassPat === "gallop" ? 60 / J.bpm / 4.4 : 60 / J.bpm / 2.2;
       A.bass(midi, t, len);
     }
-    if (J.keys && st === 0) A.pad(chordMidisOf(chord), t, stepDur * 14.5, .44);
+    if (J.keys && st === 0) A.pad(chordMidisOf(chord), t, Math.min(stepDur * 10, 1.5), .34);
     if (J.gtr && CHORDS[chord] && (st === 0 || (s.drums !== "gallop" && st === 8))) {
       A.strum(CHORDS[chord].f, t, { vol: .15, dur: s.drums === "ballad" ? 2.4 : 1.25, tone: s.tone || "limpia" });
     }

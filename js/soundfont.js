@@ -194,13 +194,30 @@ export function playSample(ac, key, midi, when, dur = 1.6, vol = .5, dest, opts 
     return true;
   }
 
+  let stopAt = t + d + .25;
   if (pm) {
     g.gain.setValueAtTime(v * .95, t);
     g.gain.setTargetAtTime(.0001, t + .04, .04);
+    stopAt = t + .32;
+  } else if (key === "keys") {
+    // Piano eléctrico Rhodes: ataque limpio + decaimiento natural inmediato + corte limpio antes del siguiente acorde
+    g.gain.setValueAtTime(.0001, t);
+    g.gain.linearRampToValueAtTime(v, t + .008);
+    g.gain.setTargetAtTime(v * .12, t + .045, Math.min(.55, d * .38));
+    g.gain.setTargetAtTime(.0001, t + d * .84, .04);
+    stopAt = t + d + .14;
+  } else if (key === "acustica" || key === "limpia") {
+    // Guitarra acústica / limpia: cuerda pulsada con decaimiento orgánico (evita el efecto de bucle plano)
+    g.gain.setValueAtTime(.0001, t);
+    g.gain.linearRampToValueAtTime(v, t + .006);
+    g.gain.setTargetAtTime(v * .26, t + .05, Math.min(1.05, d * .55));
+    g.gain.setTargetAtTime(.0001, t + d * .84, .065);
+    stopAt = t + d + .22;
   } else {
     g.gain.setValueAtTime(.0001, t);
     g.gain.linearRampToValueAtTime(v, t + .006);
-    g.gain.setTargetAtTime(.0001, t + d * .82, .09);
+    g.gain.setTargetAtTime(.0001, t + d * .82, .075);
+    stopAt = t + d + .25;
   }
 
   let tail = g;
@@ -220,7 +237,6 @@ export function playSample(ac, key, midi, when, dur = 1.6, vol = .5, dest, opts 
     src.connect(g);
   }
 
-  const stopAt = t + (pm ? .35 : d + .45);
   src.start(t);
   src.stop(stopAt);
   return true;

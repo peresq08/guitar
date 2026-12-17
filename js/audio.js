@@ -430,22 +430,24 @@ export function bass(midi, t, dur, vol = 1) {
   o.connect(f).connect(g).connect(buses.bajo); o.start(w); o.stop(w + dur + .2);
 }
 // Teclado / piano eléctrico (Rhodes FluidR3_GM en modo estudio; FM suave tipo Rhodes como respaldo)
-export function pad(midis, t, dur = 1.6, vol = 1) {
+export function pad(midis, t, dur = 1.4, vol = 1) {
   const a = ctx(); if (!a || !buses || !midis?.length) return;
   const w = Math.max(a.currentTime, t || a.currentTime);
+  const d = Math.max(.22, Math.min(dur, 1.75));
   const notes = midis.slice(0, 4).map(m => m < 48 ? m + 12 : m > 76 ? m - 12 : m);
   if (engineMode === "studio" && isReady("keys")) {
     const each = (.34 * vol) / Math.sqrt(notes.length);
     let ok = true;
-    notes.forEach((m, i) => { if (!playSample(a, "keys", m, w + i * .008, dur, each, buses.keys)) ok = false; });
+    notes.forEach((m, i) => { if (!playSample(a, "keys", m, w + i * .008, d, each, buses.keys)) ok = false; });
     if (ok) return;
   }
   const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 2100; lp.Q.value = .6;
   const g = a.createGain();
-  const perNote = .095 * vol / Math.sqrt(notes.length);
+  const peak = .095 * vol * Math.sqrt(notes.length);
   g.gain.setValueAtTime(.0001, w);
-  g.gain.linearRampToValueAtTime(perNote * notes.length, w + .012);
-  g.gain.setTargetAtTime(.0001, w + dur * .84, .1);
+  g.gain.linearRampToValueAtTime(peak, w + .01);
+  g.gain.setTargetAtTime(peak * .14, w + .04, Math.min(.5, d * .38));
+  g.gain.setTargetAtTime(.0001, w + d * .84, .045);
   lp.connect(g).connect(buses.keys);
   for (const m of notes) {
     const f0 = mtof(m);
@@ -456,7 +458,7 @@ export function pad(midis, t, dur = 1.6, vol = 1) {
     mod.connect(mg).connect(car.frequency);
     car.connect(lp);
     car.start(w); mod.start(w);
-    car.stop(w + dur + .35); mod.stop(w + dur + .35);
+    car.stop(w + d + .14); mod.stop(w + d + .14);
   }
 }
 
@@ -475,15 +477,16 @@ function walkNote(b, nextRoot, fifth) {
 // Banda virtual (batería, bajo y teclado opcional) para acompañar secuencias según el estilo del rasgueo
 export function playBandSlot(style, rootMidi, stepInBar, spb, when, slotDur, vol = .7, opts = {}) {
   const a = ctx(); if (!a) return;
-  const { drums = true, bass: bassOn = true, keys = false, chordMidis = null, nextRoot = null, isSectionStart = false, isFillBar = false } = opts || {};
+  const { drums = true, bass: bassOn = true, keys = false, chordMidis = null, nextRoot = null, isSectionStart = false, isFillBar = false, chordStart = null, chordDur = null } = opts || {};
   const b = normBass(rootMidi);
   const fifth = b + 7 <= 45 ? b + 7 : b - 5;
   const walk = walkNote(b, nextRoot, fifth);
   const beat = Math.floor(stepInBar / spb) % 4, sub = stepInBar % spb;
   const is8th = spb <= 2 || sub % 2 === 0;
 
-  if (keys && chordMidis?.length && beat === 0 && sub === 0) {
-    pad(chordMidis, when, slotDur * spb * 3.8, .55 * vol);
+  if (keys && chordMidis?.length && (chordStart != null ? chordStart : (beat === 0 && sub === 0))) {
+    const kDur = chordDur ? Math.min(chordDur * .82, 1.65) : Math.min(slotDur * spb * 2.2, 1.55);
+    pad(chordMidis, when, kDur, .42 * vol);
   }
   if (drums && isSectionStart && beat === 0 && sub === 0) crash(when, .65 * vol);
 
