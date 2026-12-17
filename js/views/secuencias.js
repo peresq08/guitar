@@ -1,13 +1,13 @@
 // Secuencias de acordes: arma la progresión de una canción y practica los cambios en orden, con clic,
-// tempo automático y calificación por micrófono acorde por acorde.
+// banda virtual multipista, tempo automático y calificación por micrófono acorde por acorde.
 import { data, save, toast, esc, practiceStart, practiceEnd, $ } from "../store.js";
-import { CHORDS, diagram, chordRootMidi } from "../chords.js";
+import { CHORDS, STD, diagram, chordRootMidi } from "../chords.js";
 import * as A from "../audio.js";
 import { classify, chordTemplate } from "../detect.js";
 import { Highway, Feedback, ChordJudge, swapText } from "../ui/highway.js";
 import { openMicSettings, warnGuideEcho, sheet, close as closeSheet } from "../ui/calib.js";
 import { allPatterns, patternById, playHit, STRUM_SYMBOL } from "./rasgueo.js";
-import { LIBRARY, CATS, DIFF, difficulty } from "../plan.js";
+import { LIBRARY, CATS, DIFF, difficulty, LEVELS, currentLevel } from "../plan.js";
 import { BigChords } from "../ui/bigchord.js";
 import { tabForSong } from "../tabs/biblioteca.js";
 
@@ -41,6 +41,19 @@ export function parseChords(text) {
   return { acordes: out, bad };
 }
 const secLabel = s => { const c = (s || "").replace(/\s*\([^)]*\)/g, "").trim(); return c ? c[0].toUpperCase() + c.slice(1) : ""; };
+function buildFullChords(L) {
+  const seqs = L.secuencias || [];
+  const order = L.estructura?.length ? L.estructura : seqs.slice(0, 2).map(s => s.nombre);
+  const full = [];
+  for (const name of order) {
+    const sq = seqs.find(x => x.nombre === name);
+    if (!sq) continue;
+    const parsed = parseChords(sq.acordes).acordes;
+    if (parsed.length) parsed[0] = { ...parsed[0], sec: secLabel(sq.nombre) };
+    full.push(...parsed);
+  }
+  return full;
+}
 function ensure() {
   let changed = false;
   if (!Array.isArray(data.secuencias)) {
@@ -56,10 +69,11 @@ function ensure() {
   LIBRARY.forEach((L, i) => {
     const song = (data.canciones || []).find(s => s.titulo === L.titulo);
     const baseBpm = sqBpm => sqBpm || (L.bpm ? Math.max(55, Math.min(95, Math.round(L.bpm * .7))) : 60);
+    let addedNewSec = false;
     (L.secuencias || []).forEach((sq, j) => {
       const key = L.titulo + "::" + sq.nombre;
       if (data.agregado.secuencias.includes(key)) return;
-      data.agregado.secuencias.push(key); changed = true;
+      data.agregado.secuencias.push(key); changed = true; addedNewSec = true;
       if (!song) return;
       data.secuencias.push({ id: `l${i}-${j}`, nombre: `${L.titulo} · ${sq.nombre}`, cancion: song.id, acordes: parseChords(sq.acordes).acordes, bpm: baseBpm(sq.bpm), capo: L.capo || 0, auto: true, hist: [], fallos: {} });
     });
@@ -67,20 +81,15 @@ function ensure() {
     const seqs = L.secuencias || [];
     if (song && seqs.length >= 2) {
       const fkey = L.titulo + "::canción completa";
+      const full = buildFullChords(L);
       if (!data.agregado.secuencias.includes(fkey)) {
         data.agregado.secuencias.push(fkey); changed = true;
-        const order = L.estructura?.length ? L.estructura : seqs.slice(0, 2).map(s => s.nombre);
-        const full = [];
-        for (const name of order) {
-          const sq = seqs.find(x => x.nombre === name);
-          if (!sq) continue;
-          const parsed = parseChords(sq.acordes).acordes;
-          if (parsed.length) parsed[0] = { ...parsed[0], sec: secLabel(sq.nombre) };
-          full.push(...parsed);
-        }
         if (full.length >= 2) {
           data.secuencias.push({ id: `lf${i}`, nombre: `${L.titulo} · canción completa`, cancion: song.id, acordes: full, bpm: baseBpm(null), capo: L.capo || 0, auto: true, hist: [], fallos: {} });
         }
+      } else if (addedNewSec && full.length >= 2) {
+        const ex = data.secuencias.find(x => x.id === `lf${i}`);
+        if (ex && !(ex.hist && ex.hist.length)) { ex.acordes = full; changed = true; }
       }
     }
   });
@@ -105,6 +114,111 @@ function nextBpm(bpm, ratio) {
   return bpm;
 }
 
+/* ---------- Configuración de banda y tonos ---------- */
+const bandOn = () => data.ajustes.secBand !== false;
+const bandCfg = () => {
+  const aj = data.ajustes;
+  return {
+    drums: aj.secBandDrums !== false,
+    bass: aj.secBandBass !== false,
+    keysMode: aj.secBandKeys || "auto",   // "auto" | "on" | "off"
+    vol: aj.secBandVol ?? .78,
+    tone: aj.secTone || "auto",           // "auto" | "acustica" | "limpia" | "crunch"
+  };
+};
+function resolveKeys(cfg, style, song) {
+  if (cfg.keysMode === "on") return true;
+  if (cfg.keysMode === "off") return false;
+  const cat = song?.cat || "";
+  return style === "balada" || style === "pop" || style === "reggae" || cat === "rock80" || cat === "pop" || cat === "espanol";
+}
+function resolveTone(cfg, q, song, chordName = "") {
+  if (cfg.tone && cfg.tone !== "auto") return cfg.tone;
+  const cat = song?.cat || "";
+  const st = q?.rasgueo || song?.rasgueo || "";
+  if (chordName.endsWith("5") || (q?.acordes || []).some(a => a.c.endsWith("5")) || cat === "metal" || st === "galope" || st === "rapido") return "crunch";
+  if (cat === "rock80" || cat === "espanol" || cat === "reggae" || st.startsWith("funk") || st === "reggae" || st === "ska") return "limpia";
+  return "acustica";
+}
+function chordMidisOf(name, shift = 0) {
+  const ch = CHORDS[name];
+  if (!ch) return [48 + shift, 55 + shift, 60 + shift];
+  const out = [];
+  for (let i = 0; i < 6; i++) if (ch.f[i] !== "x") out.push(STD[i] + (+ch.f[i]) + shift);
+  return out.slice(0, 5);
+}
+function knownChordsSet() {
+  const lv = currentLevel().id;
+  const set = new Set();
+  for (const l of LEVELS) if (l.id <= lv) l.chords.forEach(c => set.add(c));
+  Object.keys(data.acordesLimpios || {}).forEach(c => set.add(c));
+  Object.keys(data.calibracion || {}).forEach(c => set.add(c));
+  return set;
+}
+
+/* ---------- Vista previa de canción con banda ---------- */
+const PRV = { run: false, iv: null, id: null };
+function stopPreview() {
+  if (!PRV.run) return;
+  clearInterval(PRV.iv); PRV.run = false; PRV.id = null;
+  document.querySelectorAll("[data-sqprev]").forEach(b => { b.textContent = "▶"; b.classList.remove("on"); });
+}
+function previewSequence(q, keyId) {
+  if (PRV.run && PRV.id === keyId) { stopPreview(); return; }
+  stopPreview();
+  if (P.run || LRN.run || !q?.acordes?.length) return;
+  const a = A.ctx(); if (!a) return;
+  window.dispatchEvent(new Event("riff:stop-audio"));
+  window.dispatchEvent(new Event("riff:stop-tabs"));
+  const song = (data.canciones || []).find(s => s.id === q.cancion);
+  const style = q.rasgueo || song?.rasgueo || "pop";
+  const pat = patternById(style) || patternById("pop");
+  const spb = pat?.spb || 2;
+  const bpm = song?.bpmMeta ? Math.max(66, Math.min(156, song.bpmMeta)) : (q.bpm || 90);
+  const slot = 60 / bpm / spb;
+  const shift = capoOf(q);
+  const cfg = bandCfg();
+  const keys = resolveKeys(cfg, style, song);
+  const chords = q.acordes.slice(0, 4);
+  const slots = [];
+  for (let ci = 0; ci < chords.length; ci++) {
+    const ch = chords[ci], nx = chords[(ci + 1) % chords.length];
+    const beats = Math.min(4, Math.max(2, ch.t || 4));
+    for (let s = 0; s < beats * spb; s++) {
+      slots.push({ c: ch.c, nextC: nx.c, stepInBar: s % (4 * spb), isStart: ci === 0 && s === 0 });
+    }
+  }
+  const totalSlots = Math.min(slots.length, spb * 16);
+  let idx = 0; const t0 = a.currentTime + .06;
+  PRV.run = true; PRV.id = keyId;
+  document.querySelectorAll("[data-sqprev]").forEach(b => {
+    const on = b.dataset.sqprev === keyId;
+    b.textContent = on ? "■" : "▶";
+    b.classList.toggle("on", on);
+  });
+  const step = () => {
+    if (!PRV.run) return;
+    const now = A.now();
+    while (idx < totalSlots && t0 + idx * slot < now + .15) {
+      const sl = slots[idx], when = t0 + idx * slot;
+      const chSym = pat ? pat.p[idx % pat.p.length] : (idx % spb === 0 ? "d" : "-");
+      if (CHORDS[sl.c]) playHit(chSym, CHORDS[sl.c].f, when, slot, { shift, tone: resolveTone(cfg, q, song, sl.c) });
+      A.playBandSlot(style, chordRootMidi(sl.c) + shift, sl.stepInBar, spb, when, slot, cfg.vol, {
+        drums: cfg.drums,
+        bass: cfg.bass,
+        keys,
+        chordMidis: keys ? chordMidisOf(sl.c, shift) : null,
+        nextRoot: chordRootMidi(sl.nextC) + shift,
+        isSectionStart: sl.isStart,
+        isFillBar: idx >= totalSlots - spb * 4,
+      });
+      idx++;
+    }
+    if (idx >= totalSlots && now > t0 + totalSlots * slot + .15) stopPreview();
+  };
+  PRV.iv = setInterval(step, 30); step();
+}
+
 /* ---------- Montaje ---------- */
 let hw, fb, judge, big, micWarned = false;
 export function mountSecuencias(container) {
@@ -118,10 +232,14 @@ export function mountSecuencias(container) {
       <div class="seg" role="radiogroup" id="sqModeSeg" aria-label="Modo de práctica" style="flex:0 0 auto">
         <button role="radio" data-sqm="aprender">Aprender</button><button role="radio" data-sqm="tempo">Con tempo</button>
       </div>
-      <select id="sqPick" aria-label="Elegir secuencia"></select>
-      <button class="btn small" id="sqBrowse" title="Buscar canción por género y dificultad"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>Canciones</button>
+      <button class="song-pick" id="sqSongBtn" title="Elegir canción, banda o progresión" aria-label="Elegir canción">
+        <span class="sp-main"><b id="sqSongName"></b><small id="sqSongMeta"></small></span>
+        <span class="sp-chev" aria-hidden="true">▾</span>
+      </button>
+      <select id="sqSecPick" aria-label="Sección de la canción" style="flex:0 1 175px"></select>
+      <button class="btn small" id="sqGoTab" hidden title="Abrir el riff o solo de esta canción en Tabs">Tab ↗</button>
       <span id="sqManual" class="stepper sqstep" title="Tempo. Desde 20 BPM para ir muy lento; en automático la app sigue desde aquí."><button class="icon-btn" id="sqBm" aria-label="Más lento">−</button><input type="number" id="sqBpm" min="20" max="200" aria-label="Tempo en BPM"><button class="icon-btn" id="sqBp" aria-label="Más rápido">+</button></span>
-      <select id="sqStrum" aria-label="Rasgueo" style="flex:0 1 210px"></select>
+      <select id="sqStrum" aria-label="Rasgueo" style="flex:0 1 195px"></select>
       <span class="deck-tempo" id="sqTempoTop"></span><span id="sqTitle" hidden></span>
     </div>
     <div class="prog-chords" id="sqStrip"></div>
@@ -150,9 +268,10 @@ export function mountSecuencias(container) {
       <label class="chip-toggle"><input type="checkbox" id="sqAuto"> Tempo automático</label>
       <label class="chip-toggle"><input type="checkbox" id="sqMic"> Calificar con micrófono</label>
       <label class="chip-toggle" id="sqGuideRow"><input type="checkbox" id="sqGuide"> Sonido guía</label>
-      <label class="chip-toggle" id="sqBandRow" title="Batería y bajo acompañando los acordes"><input type="checkbox" id="sqBand"> Banda</label>
+      <label class="chip-toggle" id="sqBandRow" title="Batería, bajo y teclado acompañando los acordes"><input type="checkbox" id="sqBand"> Banda</label>
+      <button class="btn small" id="sqBandMix" title="Mezclador de banda: batería, bajo, teclado y tono">Mezcla</button>
       <select id="sqCapo" aria-label="Capo o afinación"><option value="0">Sin capo</option><option value="-1">½ tono abajo</option><option value="1">Capo 1</option><option value="2">Capo 2</option><option value="3">Capo 3</option><option value="4">Capo 4</option><option value="5">Capo 5</option><option value="6">Capo 6</option><option value="7">Capo 7</option></select>
-      <button class="btn small ghost" id="sqCal">Micrófono y calibración</button>
+      <button class="btn small ghost" id="sqCal">Micrófono</button>
       <select id="sqDur" aria-label="Duración de la ronda"><option value="1">1 minuto</option><option value="2">2 minutos</option><option value="3">3 minutos</option><option value="5">5 minutos</option><option value="10">10 minutos</option></select>
       <button class="btn small" id="sqSkip" hidden>Saltar acorde</button>
       <button class="btn primary" id="sqStart" data-primary>Empezar ronda</button>
@@ -169,8 +288,14 @@ export function mountSecuencias(container) {
   big = new BigChords($("#sqBig", el));
   fb = new Feedback($("#sqStage", el));
   judge = new ChordJudge({ onResult: (s, st) => { hw.mark(s.id, st); if (P.run && s.isChange) fb.show(st); } });
-  $("#sqPick", el).onchange = e => { if (P.run) return; data.ajustes.secId = e.target.value; save(); render(); };
-  $("#sqBrowse", el).onclick = () => { if (!P.run && !LRN.run) openBrowser(); };
+  $("#sqSongBtn", el).onclick = () => { if (!P.run && !LRN.run) openBrowser(); };
+  $("#sqSecPick", el).onchange = e => { if (P.run || LRN.run) return; stopPreview(); data.ajustes.secId = e.target.value; save(); render(); };
+  $("#sqGoTab", el).onclick = () => {
+    if (P.run || LRN.run) return;
+    stopPreview();
+    const q = cur(), song = (data.canciones || []).find(s => s.id === q?.cancion), tb = song && tabForSong(song.titulo);
+    if (tb) window.dispatchEvent(new CustomEvent("riff:go", { detail: { view: "practicar", opts: { tab: "tabs", tabId: tb.id } } }));
+  };
   $("#sqAuto", el).onchange = e => { const q = cur(); q.auto = e.target.checked; save(); renderTempo(); idle(); };
   $("#sqMic", el).onchange = e => { data.ajustes.secMic = e.target.checked; save(); renderStats(); };
   $("#sqBpm", el).onchange = e => { if (P.run) return renderTempo(); const q = cur(); q.bpm = clampBpm(+e.target.value || q.bpm); e.target.value = q.bpm; save(); renderTempo(); idle(); };
@@ -181,7 +306,8 @@ export function mountSecuencias(container) {
   $("#sqSkip", el).onclick = () => { if (LRN.run) learnAdvance(!LRN.mic); };
   $("#sqStrum", el).onchange = e => { if (P.run) return; const q = cur(); q.rasgueo = e.target.value; q.rasgueoManual = true; save(); render(); };
   $("#sqGuide", el).onchange = e => { data.ajustes.secGuia = e.target.checked; save(); };
-  $("#sqBand", el).onchange = e => { data.ajustes.secBand = e.target.checked; save(); };
+  $("#sqBand", el).onchange = e => { data.ajustes.secBand = e.target.checked; save(); paintBandBtn(); };
+  $("#sqBandMix", el).onclick = () => { if (!P.run) openBandMixer(); };
   $("#sqCapo", el).onchange = e => { if (P.run || LRN.run) return; const q = cur(); q.capo = +e.target.value; q.capoManual = true; save(); render(); };
   const dur = $("#sqDur", el); dur.value = String(data.ajustes.secMin || 1);
   dur.onchange = () => { data.ajustes.secMin = +dur.value; save(); };
@@ -191,30 +317,48 @@ export function mountSecuencias(container) {
   $("#sqPlus", el).onclick = () => rn.value = (+rn.value || 0) + 1;
   $("#sqDrop", el).onclick = () => { $("#sqResult", el).hidden = true; idle(); };
   $("#sqSave", el).onclick = saveRound;
-  window.addEventListener("riff:stop-seq", () => { if (P.run) stop(true); if (LRN.run) learnStop(); });
+  window.addEventListener("riff:stop-seq", () => { stopPreview(); if (P.run) stop(true); if (LRN.run) learnStop(); });
+  window.addEventListener("riff:stop-audio", () => stopPreview());
   render();
 }
-export function showSecuencia(id) { if (P.run) return; if (list().some(q => q.id === id)) { data.ajustes.secId = id; save(); render(); } }
+export function showSecuencia(id) { if (P.run) return; stopPreview(); if (list().some(q => q.id === id)) { data.ajustes.secId = id; save(); render(); } }
+
+function paintBandBtn() {
+  const b = $("#sqBandMix", el); if (!b) return;
+  const q = cur(), song = (data.canciones || []).find(s => s.id === q?.cancion);
+  const cfg = bandCfg(), st = q?.rasgueo || song?.rasgueo || "pop";
+  const count = (cfg.drums ? 1 : 0) + (cfg.bass ? 1 : 0) + (resolveKeys(cfg, st, song) ? 1 : 0);
+  b.textContent = `Mezcla ${bandOn() ? count + "/3" : "off"}`;
+  b.classList.toggle("on", bandOn() && count > 0);
+}
 
 function render() {
   const q = cur(); if (!q) return;
-  // Agrupa: primero tus secuencias y ejemplos, luego las de canciones
-  const mine = list().filter(x => !x.cancion), songs = list().filter(x => x.cancion);
-  const opt = (x, d) => `<option value="${x.id}" ${x.id === q.id ? "selected" : ""}>${esc(x.nombre)}${d ? " · " + DIFF[d].toLowerCase() : ""}</option>`;
-  // Canciones agrupadas por categoría y ordenadas de fácil a difícil
-  const songOf = x => (data.canciones || []).find(s => s.id === x.cancion) || {};
-  const groups = Object.keys(CATS).map(k => {
-    const g = songs.filter(x => (songOf(x).cat || "otras") === k).sort((a, b) => (songOf(a).nivel || 1) - (songOf(b).nivel || 1) || a.nombre.localeCompare(b.nombre));
-    return g.length ? `<optgroup label="${CATS[k]}">${g.map(x => opt(x, difficulty(songOf(x).nivel))).join("")}</optgroup>` : "";
-  }).join("");
-  $("#sqPick", el).innerHTML = `${mine.length ? `<optgroup label="Progresiones">${mine.map(x => opt(x)).join("")}</optgroup>` : ""}${groups}`;
+  const song = (data.canciones || []).find(s => s.id === q.cancion);
+  if (song) {
+    $("#sqSongName", el).textContent = song.titulo;
+    $("#sqSongMeta", el).textContent = song.artista || "Canción";
+    const sibs = list().filter(x => x.cancion === song.id);
+    const labelOf = x => {
+      const part = x.nombre.split(" · ").slice(1).join(" · ") || x.nombre;
+      return part[0] ? part[0].toUpperCase() + part.slice(1) : part;
+    };
+    $("#sqSecPick", el).innerHTML = sibs.map(x => `<option value="${x.id}" ${x.id === q.id ? "selected" : ""}>${esc(labelOf(x))}</option>`).join("");
+    const tb = tabForSong(song.titulo);
+    $("#sqGoTab", el).hidden = !tb;
+  } else {
+    const mine = list().filter(x => !x.cancion);
+    $("#sqSongName", el).textContent = q.nombre;
+    $("#sqSongMeta", el).textContent = "Mis progresiones · cambiar canción";
+    $("#sqSecPick", el).innerHTML = mine.map(x => `<option value="${x.id}" ${x.id === q.id ? "selected" : ""}>${esc(x.nombre)}</option>`).join("");
+    $("#sqGoTab", el).hidden = true;
+  }
   $("#sqTitle", el).textContent = q.nombre;
-  // Rasgueo: el elegido para la secuencia o, si no hay, el sugerido de la canción ligada
-  // Si no lo elegiste a mano, sigue al rasgueo sugerido de la canción (así se actualiza cuando la biblioteca agrega uno)
-  if (!q.rasgueoManual) { const song = (data.canciones || []).find(s => s.id === q.cancion); q.rasgueo = song && song.rasgueo ? song.rasgueo : (q.rasgueo || ""); }
+  if (!q.rasgueoManual) q.rasgueo = song && song.rasgueo ? song.rasgueo : (q.rasgueo || "");
   $("#sqStrum", el).innerHTML = `<option value="">Sin rasgueo (solo clic)</option>` + allPatterns().map(p => `<option value="${p.id}" ${q.rasgueo === p.id ? "selected" : ""}>Rasgueo: ${esc(p.nombre)}</option>`).join("");
   $("#sqGuideRow", el).hidden = !q.rasgueo; $("#sqGuide", el).checked = data.ajustes.secGuia !== false;
-  $("#sqBand", el).checked = !!data.ajustes.secBand;
+  $("#sqBand", el).checked = bandOn();
+  paintBandBtn();
   $("#sqCapo", el).value = String(capoOf(q));
   $("#sqAuto", el).checked = q.auto !== false;
   $("#sqMic", el).checked = data.ajustes.secMic !== false;
@@ -278,6 +422,52 @@ function strumHits(q, t0, until, bpm, k0) {
   return out;
 }
 
+/* ---------- Mezclador de Banda ---------- */
+function openBandMixer() {
+  const q = cur(), song = (data.canciones || []).find(s => s.id === q?.cancion);
+  const { body } = sheet("Banda de acompañamiento", () => { stopPreview(); paintBandBtn(); });
+  const cfg = bandCfg();
+  const st = q?.rasgueo || song?.rasgueo || "pop";
+  const patName = patternById(st)?.nombre || "Pop básico";
+  body.innerHTML = `
+    <p class="sheet-lead">La banda sigue los acordes, la cejilla y el estilo de rasgueo (<b>${esc(patName)}</b>), agregando redobles de batería cada 4 compases y notas de paso en el bajo.</p>
+    <ul class="cal-list">
+      <li><label class="switch" style="width:100%"><input type="checkbox" id="bmMaster" ${bandOn() ? "checked" : ""}> <span><b>Activar banda durante la ronda</b></span></label></li>
+      <li><label class="switch" style="width:100%"><input type="checkbox" id="bmDrums" ${cfg.drums ? "checked" : ""}> <span><b>Batería</b> <small class="note">· bombo, tarola, contratiempo, crash y fills</small></span></label></li>
+      <li><label class="switch" style="width:100%"><input type="checkbox" id="bmBass" ${cfg.bass ? "checked" : ""}> <span><b>Bajo eléctrico</b> <small class="note">· tónica, quinta y caminatas al siguiente acorde</small></span></label></li>
+    </ul>
+    <div class="grid2" style="margin-top:8px">
+      <label class="field">Teclado / Pad armónico
+        <select id="bmKeys">
+          <option value="auto" ${cfg.keysMode === "auto" ? "selected" : ""}>Automático (baladas, pop y 80s)</option>
+          <option value="on" ${cfg.keysMode === "on" ? "selected" : ""}>Siempre encendido</option>
+          <option value="off" ${cfg.keysMode === "off" ? "selected" : ""}>Apagado</option>
+        </select>
+      </label>
+      <label class="field">Tono del sonido guía
+        <select id="bmTone">
+          <option value="auto" ${cfg.tone === "auto" ? "selected" : ""}>Automático según canción</option>
+          <option value="acustica" ${cfg.tone === "acustica" ? "selected" : ""}>Guitarra acústica</option>
+          <option value="limpia" ${cfg.tone === "limpia" ? "selected" : ""}>Eléctrica limpia</option>
+          <option value="crunch" ${cfg.tone === "crunch" ? "selected" : ""}>Rock / distorsión (crunch)</option>
+        </select>
+      </label>
+    </div>
+    <label class="ms-meter" style="margin-top:8px">Volumen de la banda <input type="range" id="bmVol" min="0.2" max="1.4" step="0.05" value="${cfg.vol}" style="accent-color:var(--amber-2)"></label>
+    <p class="note">Si usas <i>Calificar con micrófono</i>, ponte audífonos para que el micrófono escuche solo tu guitarra.</p>
+    <div class="row between sheet-foot">
+      <button class="btn" id="bmPreview" data-sqprev="mixer">▶ Probar banda con esta canción</button>
+      <button class="btn primary" data-close>Listo</button>
+    </div>`;
+  $("#bmMaster", body).onchange = e => { data.ajustes.secBand = e.target.checked; $("#sqBand", el).checked = e.target.checked; save(); paintBandBtn(); };
+  $("#bmDrums", body).onchange = e => { data.ajustes.secBandDrums = e.target.checked; save(); paintBandBtn(); };
+  $("#bmBass", body).onchange = e => { data.ajustes.secBandBass = e.target.checked; save(); paintBandBtn(); };
+  $("#bmKeys", body).onchange = e => { data.ajustes.secBandKeys = e.target.value; save(); paintBandBtn(); };
+  $("#bmTone", body).onchange = e => { data.ajustes.secTone = e.target.value; save(); };
+  $("#bmVol", body).oninput = e => { data.ajustes.secBandVol = +e.target.value; save(); };
+  $("#bmPreview", body).onclick = () => previewSequence(q, "mixer");
+}
+
 /* ---------- Estadísticas ---------- */
 function renderStats() {
   const q = cur(), h = (q.hist || []).slice(-20), box = $("#sqStats", el);
@@ -295,8 +485,9 @@ function renderStats() {
       <text x="${L}" y="${H - 4}" font-size="9" fill="var(--muted)" font-family="Barlow,sans-serif">BPM por ronda · verde: subió, gris: igual, naranja: bajó</text></svg>`;
   }
   box.innerHTML = `<div class="label">Tu avance con esta secuencia</div>${chart}
+    ${song?.tip ? `<p class="note"><b>Consejo:</b> ${esc(song.tip)}</p>` : ""}
     ${song?.bpmMeta || capo ? `<p class="note">${song?.bpmMeta ? `<b>Tempo original:</b> ≈ ${song.bpmMeta} BPM` : ""}${song?.bpmMeta && capo ? " · " : ""}${capo > 0 ? `<b>Capo:</b> traste ${capo}` : capo < 0 ? "<b>Afinación:</b> ½ tono abajo" : ""}</p>` : ""}
-    <p class="note">${q.auto !== false ? "Tempo automático: sube si 85% o más de los cambios salen limpios y a tiempo, se mantiene entre 70 y 85%, y baja si salen menos del 70%." : "Tempo fijo: cámbialo junto al selector de secuencia."}${data.ajustes.secMic !== false ? " La sensibilidad y la prueba de bocinas están en Micrófono y calibración." : ""}</p>
+    <p class="note">${q.auto !== false ? "Tempo automático: sube si 85% o más de los cambios salen limpios y a tiempo, se mantiene entre 70 y 85%, y baja si salen menos del 70%." : "Tempo fijo: cámbialo junto al selector de secuencia."}${data.ajustes.secMic !== false ? " La sensibilidad y la prueba de bocinas están en Micrófono." : ""}</p>
     ${q.aprender ? `<p class="note"><b>Aprender:</b> tu mejor marca es cambiar en ${q.aprender.mejor.toFixed(1)} s (≈${Math.round(60 / Math.max(q.aprender.mejor, .2))} BPM)${q.aprender.mejor <= GOAL ? ", ya lista para tempo" : `; la meta para pasar a tempo es ${GOAL.toFixed(1)} s`}.</p>` : ""}
     ${(() => { const ds = distinct(q), ok = ds.filter(c => data.calibracion[c]); return `<p class="note"><b>Calibración:</b> ${ok.length === ds.length ? "todos los acordes de esta secuencia están calibrados." : `${ok.length} de ${ds.length} acordes calibrados${ds.length - ok.length ? ` (faltan ${ds.filter(c => !data.calibracion[c]).join(", ")})` : ""}.`}</p>`; })()}
     ${fallos.length ? `<div class="stack"><div class="label">Los cambios que más te cuestan</div>
@@ -344,7 +535,7 @@ function renderEditor() {
     </details>`;
   const mutate = fn => { if (P.run) { toast("Detén la ronda para editar"); return; } fn(); save(); strip(-1); idle(); renderEditor(); };
   $("#qName", box).onchange = e => mutate(() => { q.nombre = e.target.value.trim() || "Sin nombre"; $("#sqTitle", el).textContent = q.nombre; render(); });
-  $("#qSong", box).onchange = e => mutate(() => q.cancion = e.target.value || null);
+  $("#qSong", box).onchange = e => mutate(() => { q.cancion = e.target.value || null; render(); });
   box.querySelectorAll("[data-beats]").forEach(s => s.onchange = () => mutate(() => q.acordes[+s.dataset.beats].t = +s.value));
   box.querySelectorAll("[data-up]").forEach(b => b.onclick = () => mutate(() => { const i = +b.dataset.up; [q.acordes[i - 1], q.acordes[i]] = [q.acordes[i], q.acordes[i - 1]]; }));
   box.querySelectorAll("[data-down]").forEach(b => b.onclick = () => mutate(() => { const i = +b.dataset.down; [q.acordes[i + 1], q.acordes[i]] = [q.acordes[i], q.acordes[i + 1]]; }));
@@ -374,9 +565,9 @@ function renderEditor() {
 
 /* ---------- Reproducción ---------- */
 async function toggle() {
+  stopPreview();
   if (LRN.run || (!P.run && modeOf(cur()) === "aprender")) return learnToggle();
   if (P.run) {
-    // Si ya llevabas un rato, la ronda se califica con lo que alcanzaste a tocar
     const played = A.now() - P.t0;
     if (played >= 15) finish(played); else stop(true);
     return;
@@ -391,30 +582,32 @@ async function toggle() {
       P.listen = false;
     }
   }
-  window.dispatchEvent(new Event("riff:stop-audio")); window.dispatchEvent(new Event("riff:stop-cambios")); window.dispatchEvent(new Event("riff:stop-rasgueo"));
+  window.dispatchEvent(new Event("riff:stop-audio")); window.dispatchEvent(new Event("riff:stop-cambios")); window.dispatchEvent(new Event("riff:stop-rasgueo")); window.dispatchEvent(new Event("riff:stop-tabs"));
   $("#sqResult", el).hidden = true;
   P.bpm = q.bpm; const beat = 60 / P.bpm;
   P.segs = []; let acc = 0, curSec = "";
-  q.acordes.forEach((x, i) => { if (x.sec) curSec = x.sec; P.segs.push({ c: x.c, start: acc, len: x.t, i, sec: curSec }); acc += x.t; });
+  q.acordes.forEach((x, i) => { if (x.sec) curSec = x.sec; P.segs.push({ c: x.c, start: acc, len: x.t, i, sec: curSec, secStart: i === 0 || !!x.sec }); acc += x.t; });
   P.total = acc; P.names = distinct(q); P.shift = capoOf(q);
-  P.t0 = a.currentTime + .1 + P.countIn * beat;   // compás de entrada
+  P.t0 = a.currentTime + .1 + P.countIn * beat;
   P.next = a.currentTime + .1; P.k = -P.countIn; P.lastSeg = -1;
-  // Línea de tiempo del minuto completo. El último acorde solo cuenta si cabe al menos la mitad.
   P.dur = (+$("#sqDur", el).value || 1) * 60; $("#sqDur", el).disabled = true;
   const end = P.t0 + P.dur, tl = []; let t = P.t0, n = 0, prev = null;
   while (true) {
     const s = P.segs[n % P.segs.length], len = s.len * beat;
     if (t + len * .5 > end) break;
-    tl.push({ id: "q" + n, t0: t, t1: Math.min(t + len, end), c: s.c, i: s.i, sec: s.sec, isChange: prev !== null && prev !== s.c, from: prev });
+    tl.push({ id: "q" + n, idx: n, t0: t, t1: Math.min(t + len, end), c: s.c, i: s.i, sec: s.sec, secStart: s.secStart, isChange: prev !== null && prev !== s.c, from: prev });
     prev = s.c; t += len; n++;
   }
   P.timeline = tl; P.expected = tl.filter(s => s.isChange).length;
   hw.reset(); fb.reset();
   hw.addMany(tl.map(s => ({ id: s.id, t0: s.t0, t1: s.t1, label: s.c })));
+  const song = (data.canciones || []).find(s => s.id === q.cancion);
+  const cfg = bandCfg();
+  P.song = song; P.cfg = cfg;
   P.strums = strumHits(q, P.t0, end, P.bpm, 0); P.si = 0; P.lastSi = -1; P.guide = !!q.rasgueo && $("#sqGuide", el).checked;
   P.band = $("#sqBand", el).checked;
-  const song = (data.canciones || []).find(s => s.id === q.cancion);
   P.bandStyle = q.rasgueo || song?.rasgueo || "pop";
+  P.bandKeys = resolveKeys(cfg, P.bandStyle, song);
   P.bandSpb = patternById(P.bandStyle)?.spb || 2;
   P.bandDt = 60 / P.bpm / P.bandSpb;
   P.bandHits = [];
@@ -426,13 +619,13 @@ async function toggle() {
   judge.setSegments(P.listen ? tl : []);
   hw.run(() => A.now());
   P.run = true; practiceStart("secuencias"); $("#sqStage", el).classList.add("live"); $("#sqStart", el).textContent = "Detener";
-  $("#sqPick", el).disabled = true; $("#sqCapo", el).disabled = true;
+  $("#sqSongBtn", el).disabled = true; $("#sqSecPick", el).disabled = true; $("#sqCapo", el).disabled = true;
   P.tick = setInterval(tick, 40); A.keepAwake(true); tick();
 }
 function stop(cancel) {
   practiceEnd("secuencias");
   P.run = false; clearInterval(P.tick); A.keepAwake(false); hw.stop(); A.stopOnsets();
-  $("#sqStart", el).textContent = "Empezar ronda"; $("#sqPick", el).disabled = false; $("#sqDur", el).disabled = false; $("#sqCapo", el).disabled = false;
+  $("#sqStart", el).textContent = "Empezar ronda"; $("#sqSongBtn", el).disabled = false; $("#sqSecPick", el).disabled = false; $("#sqDur", el).disabled = false; $("#sqCapo", el).disabled = false;
   if (cancel) { strip(-1); idle(); }
 }
 function segAt(beatIdx) {
@@ -442,28 +635,39 @@ function segAt(beatIdx) {
 }
 function tick() {
   const a = A.ctx(), now = a.currentTime, beat = 60 / P.bpm, end = P.t0 + P.dur;
-  // Clics: acento al inicio de cada acorde; la entrada usa otro tono
   while (P.next < now + .12 && P.next < end) {
     if (P.k < 0) A.beep(P.k === -P.countIn ? 1300 : 900, .05, P.next, .4);
     else { const g = segAt(P.k); A.click(g.inSeg === 0, P.next, P.band ? .25 : P.guide ? .5 : 1); }
     P.next += beat; P.k++;
   }
-  // Sonido guía: toca el rasgueo con el acorde que corresponde a cada golpe
   if (P.guide) {
-    const p = patternById(cur().rasgueo), dt = 60 / P.bpm / (p ? p.spb : 2);
+    const q = cur(), p = patternById(q.rasgueo), dt = 60 / P.bpm / (p ? p.spb : 2);
     while (P.si < P.strums.length && P.strums[P.si].t < now + .12) {
       const st = P.strums[P.si++], seg = P.timeline.find(s => st.t >= s.t0 - .001 && st.t < s.t1);
-      if (seg && CHORDS[seg.c]) playHit(st.c, CHORDS[seg.c].f, st.t, dt, { shift: P.shift });
+      if (seg && CHORDS[seg.c]) playHit(st.c, CHORDS[seg.c].f, st.t, dt, { shift: P.shift, tone: resolveTone(P.cfg, q, P.song, seg.c) });
     }
   }
-  // Banda de acompañamiento: batería y bajo siguiendo el acorde actual
+  // Banda completa: batería (con crash y redobles), bajo caminante y teclado/pad armónico
   if (P.band) {
+    const barSlots = P.bandSpb * 4;
     while (P.bi < P.bandHits.length && P.bandHits[P.bi].t < now + .12) {
       const bh = P.bandHits[P.bi++], seg = P.timeline.find(s => bh.t >= s.t0 - .001 && bh.t < s.t1);
-      if (seg) A.playBandSlot(P.bandStyle, chordRootMidi(seg.c) + P.shift, bh.k, P.bandSpb, bh.t, P.bandDt, .7);
+      if (seg) {
+        const nextSeg = P.timeline[seg.idx + 1] || P.timeline[0];
+        const barNum = Math.floor(bh.k / barSlots);
+        const isSegFirstSlot = Math.abs(bh.t - seg.t0) < P.bandDt * .5;
+        A.playBandSlot(P.bandStyle, chordRootMidi(seg.c) + P.shift, bh.k % barSlots, P.bandSpb, bh.t, P.bandDt, P.cfg.vol, {
+          drums: P.cfg.drums,
+          bass: P.cfg.bass,
+          keys: P.bandKeys,
+          chordMidis: P.bandKeys ? chordMidisOf(seg.c, P.shift) : null,
+          nextRoot: nextSeg ? chordRootMidi(nextSeg.c) + P.shift : null,
+          isSectionStart: isSegFirstSlot && !!seg.secStart,
+          isFillBar: barNum % 4 === 3,
+        });
+      }
     }
   }
-  // Micrófono: cada cuadro se compara con los acordes de la secuencia
   if (P.listen && now >= P.t0 - .2) {
     const lab = classify(A.chroma(), P.names, P.shift);
     judge.frame(now, lab);
@@ -493,7 +697,6 @@ function tick() {
 }
 function finish(played = null) {
   if (played != null) {
-    // ronda incompleta: solo cuentan los acordes que ya terminaron
     const tEnd = P.t0 + played;
     P.timeline = P.timeline.filter(s => s.t1 <= tEnd + .05); P.expected = P.timeline.filter(s => s.isChange).length;
     if (P.listen) { judge.segs = judge.segs.filter(s => s.t1 <= tEnd + .05); judge.flush(tEnd); }
@@ -527,12 +730,9 @@ function saveRound() {
   $("#sqResult", el).hidden = true; renderTempo(); idle(); renderStats();
 }
 
-/* ---------- Modo Aprender: sin tempo ----------
-   Un acorde en pantalla; cuando el micrófono lo escucha bien, pasa al siguiente. Se mide el tiempo de cada cambio
-   y, cuando la mediana de los últimos 8 cambios baja de 1 segundo (cambiar en un tiempo a 60 BPM), se ofrece
-   arrancar la ronda con tempo a 60 BPM. */
+/* ---------- Modo Aprender: sin tempo ---------- */
 const LRN = { run: false, iv: null, seq: [], names: [], idx: 0, tPrompt: 0, hits: 0, times: [], first: true, offered: false, mic: true, match: 0 };
-const GOAL = 1.0, OVERHEAD = .3;   // segundos; OVERHEAD = lo que tarda la detección en confirmar un acorde
+const GOAL = 1.0, OVERHEAD = .3;
 const modeOf = q => q.modo || ((q.hist && q.hist.length) ? "tempo" : "aprender");
 const median = a => { const s = a.slice().sort((x, y) => x - y), m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : null; };
 function collapse(list) { const out = list.filter((c, i) => c !== list[(i - 1 + list.length) % list.length]); return out.length ? out : list.slice(0, 1); }
@@ -541,7 +741,7 @@ function applyMode(q) {
   el.querySelectorAll("[data-sqm]").forEach(b => b.setAttribute("aria-checked", (b.dataset.sqm === "aprender") === learn));
   $("#sqHwy", el).hidden = learn; $("#sqQueue", el).hidden = !learn; $("#sqStrip", el).hidden = learn; $("#sqLearnProg", el).hidden = !learn; $("#sqMatch", el).hidden = !learn;
   ["sqAuto", "sqMic"].forEach(id => $("#" + id, el).closest("label").hidden = learn);
-  $("#sqGuideRow", el).hidden = learn || !q.rasgueo; $("#sqBandRow", el).hidden = learn; $("#sqCapo", el).hidden = learn; $("#sqDur", el).hidden = learn; $("#sqTempoTop", el).hidden = learn; $("#sqManual", el).hidden = learn; $("#sqStrum", el).hidden = learn;
+  $("#sqGuideRow", el).hidden = learn || !q.rasgueo; $("#sqBandRow", el).hidden = learn; $("#sqBandMix", el).hidden = learn; $("#sqCapo", el).hidden = learn; $("#sqDur", el).hidden = learn; $("#sqTempoTop", el).hidden = learn; $("#sqManual", el).hidden = learn; $("#sqStrum", el).hidden = learn;
   if (learn) { $("#sqStrumGrid", el).hidden = true; $("#sqBeats", el).hidden = true; }
   if (!P.run && !LRN.run) $("#sqStart", el).textContent = learn ? "Empezar a aprender" : "Empezar ronda";
   if (learn && !LRN.run) learnIdle(q);
@@ -575,18 +775,18 @@ async function learnToggle() {
   LRN.mic = true;
   if (!A.mic.an) { $("#sqLab", el).textContent = "Silencia las cuerdas"; $("#sqSub", el).textContent = "Midiendo el ruido del cuarto…"; }
   if (!(await A.micOn())) { LRN.mic = false; toast("Sin micrófono: pulsa Ya lo tengo (o Espacio) cuando suene bien cada acorde"); }
-  window.dispatchEvent(new Event("riff:stop-audio")); window.dispatchEvent(new Event("riff:stop-rasgueo")); window.dispatchEvent(new Event("riff:stop-cambios"));
+  window.dispatchEvent(new Event("riff:stop-audio")); window.dispatchEvent(new Event("riff:stop-rasgueo")); window.dispatchEvent(new Event("riff:stop-cambios")); window.dispatchEvent(new Event("riff:stop-tabs"));
   practiceStart("aprender");
   Object.assign(LRN, { run: true, q, seq, names: distinct(q), shift: capoOf(q), idx: 0, tPrompt: performance.now(), hits: 0, times: [], first: true, offered: false, hinted: false, match: 0 });
-  fb.reset(); $("#sqStage", el).classList.add("live"); $("#sqStart", el).textContent = "Detener"; $("#sqPick", el).disabled = true;
+  fb.reset(); $("#sqStage", el).classList.add("live"); $("#sqStart", el).textContent = "Detener"; $("#sqSongBtn", el).disabled = true; $("#sqSecPick", el).disabled = true;
   $("#sqSkip", el).hidden = false; $("#sqSkip", el).textContent = LRN.mic ? "Saltar acorde" : "Ya lo tengo";
-  $("#sqSkip", el).toggleAttribute("data-primary", !LRN.mic);   // sin micrófono, Espacio avanza al siguiente acorde
+  $("#sqSkip", el).toggleAttribute("data-primary", !LRN.mic);
   $("#sqLab", el).textContent = "Toca este acorde"; learnShow(); learnProg(null, 0, "");
   LRN.iv = setInterval(learnTick, 50); A.keepAwake(true);
 }
 function learnStop() {
   clearInterval(LRN.iv); LRN.run = false; A.keepAwake(false); clearInterval(LRN.goIv); practiceEnd("aprender", "secuencias");
-  $("#sqGo", el).hidden = true; $("#sqSkip", el).hidden = true; $("#sqSkip", el).removeAttribute("data-primary"); $("#sqPick", el).disabled = false;
+  $("#sqGo", el).hidden = true; $("#sqSkip", el).hidden = true; $("#sqSkip", el).removeAttribute("data-primary"); $("#sqSongBtn", el).disabled = false; $("#sqSecPick", el).disabled = false;
   $("#sqStage", el).classList.remove("live");
   const q = LRN.q, med = median(LRN.times.slice(-8));
   if (q && med != null && LRN.times.length >= 4) {
@@ -602,7 +802,7 @@ function learnShow() {
   $("#sqSub", el).textContent = LRN.mic ? "Escuchando…" : "Pulsa Ya lo tengo cuando suene bien";
 }
 function learnTick() {
-  if (!LRN.run || !$("#sqGo", el).hidden) return;   // pausa mientras se ofrece pasar a tempo
+  if (!LRN.run || !$("#sqGo", el).hidden) return;
   const exp = LRN.seq[LRN.idx % LRN.seq.length];
   if (LRN.mic) {
     const fr = A.chroma(), lab = classify(fr, LRN.names, LRN.shift), m = fr.on ? A.cosSim(fr.chroma, chordTemplate(exp, LRN.shift)) : 0;
@@ -620,7 +820,7 @@ function learnTick() {
 function learnAdvance(counted) {
   const dt = Math.max(.1, (performance.now() - LRN.tPrompt) / 1000 - (LRN.mic ? OVERHEAD : 0));
   if (!LRN.first && counted) LRN.times.push(dt);
-  else if (!LRN.first) LRN.times.push(Math.max(dt, 3));   // saltado: cuenta como cambio lento
+  else if (!LRN.first) LRN.times.push(Math.max(dt, 3));
   LRN.first = false;
   fb.show(counted ? "ok" : "miss");
   LRN.idx++; LRN.tPrompt = performance.now(); LRN.hits = 0; LRN.hinted = false; LRN.match = 0;
@@ -629,7 +829,6 @@ function learnAdvance(counted) {
   learnProg(med, LRN.times.length, "");
   if (!LRN.offered && last.length >= 8 && med <= GOAL && Math.max(...last) <= 2) offerTempo(med);
 }
-// Meta alcanzada: cuenta regresiva y arranca la ronda con tempo a 60 BPM
 function offerTempo(med) {
   LRN.offered = true;
   const box = $("#sqGo", el); let n = 5;
@@ -646,36 +845,169 @@ function offerTempo(med) {
   LRN.goIv = setInterval(() => { n--; if (n <= 0) go(); else { paint(); box.querySelector("#goNow").onclick = go; box.querySelector("#goStay").onclick = () => { clearInterval(LRN.goIv); box.hidden = true; }; } }, 1000);
 }
 
-
-/* ---------- Buscador de canciones: por género, dificultad y texto ---------- */
+/* ---------- Buscador avanzado de canciones: bandas, tus acordes, vista previa con banda ---------- */
 function openBrowser() {
-  const f = data.ajustes.secFilt = data.ajustes.secFilt || { cat: "todas", dif: "todas", q: "" };
-  const { body } = sheet("Elegir canción");
+  const f = data.ajustes.secFilt = Object.assign({ cat: "todas", dif: "todas", q: "", quick: "todas", artist: "", sort: "dif" }, data.ajustes.secFilt || {});
+  const { body } = sheet("Elegir canción o progresión", () => stopPreview());
   body.closest(".sheet").classList.add("wide");
-  const songs = (data.canciones || []).filter(s => list().some(q => q.cancion === s.id));
+  const seqBySong = new Map();
+  for (const x of list()) if (x.cancion) { const arr = seqBySong.get(x.cancion) || []; arr.push(x); seqBySong.set(x.cancion, arr); }
+  const songs = (data.canciones || []).filter(s => seqBySong.has(s.id));
+  const mine = list().filter(x => !x.cancion);
+  const known = knownChordsSet();
+  const canPlayWithKnown = s => (seqBySong.get(s.id) || []).some(q => q.acordes.length && q.acordes.every(a => known.has(a.c)));
   const catCount = k => songs.filter(s => (s.cat || "otras") === k).length;
+
   body.innerHTML = `
     <div class="brw-filters">
-      <input type="search" id="brQ" placeholder="Buscar canción o artista" value="${esc(f.q)}" aria-label="Buscar">
-      <div class="seg" role="radiogroup" aria-label="Dificultad" id="brDif">${["todas", "facil", "intermedia", "avanzada"].map(d => `<button role="radio" data-d="${d}" aria-checked="${f.dif === d}">${d === "todas" ? "Toda dificultad" : DIFF[d]}</button>`).join("")}</div>
+      <input type="search" id="brQ" placeholder="Buscar canción, banda o acordes (ej. Metallica o G C D)…" value="${esc(f.q)}" aria-label="Buscar canción, artista o acordes">
+      <select id="brSort" aria-label="Ordenar por" style="flex:0 1 170px">
+        <option value="dif" ${f.sort === "dif" ? "selected" : ""}>Orden: Dificultad</option>
+        <option value="artista" ${f.sort === "artista" ? "selected" : ""}>Orden: Banda / Artista</option>
+        <option value="titulo" ${f.sort === "titulo" ? "selected" : ""}>Orden: Título (A–Z)</option>
+        <option value="bpm" ${f.sort === "bpm" ? "selected" : ""}>Orden: Tempo (BPM)</option>
+        <option value="anio" ${f.sort === "anio" ? "selected" : ""}>Orden: Año</option>
+      </select>
+      <div class="seg" role="radiogroup" aria-label="Dificultad" id="brDif">${["todas", "facil", "intermedia", "avanzada"].map(d => `<button role="radio" data-d="${d}" aria-checked="${f.dif === d}">${d === "todas" ? "Toda dif." : DIFF[d]}</button>`).join("")}</div>
     </div>
-    <div class="brw-cats" role="radiogroup" aria-label="Género">${[["todas", "Todos los géneros"], ...Object.entries(CATS)].filter(([k]) => k === "todas" || catCount(k)).map(([k, v]) => `<button role="radio" data-c="${k}" aria-checked="${f.cat === k}">${v}${k === "todas" ? "" : ` <small>${catCount(k)}</small>`}</button>`).join("")}</div>
+    <div class="brw-quick" role="radiogroup" aria-label="Filtro rápido" id="brQuick"></div>
+    <div class="brw-cats" role="radiogroup" aria-label="Género" id="brCats">${[["todas", "Todos los géneros"], ...Object.entries(CATS)].filter(([k]) => k === "todas" || catCount(k)).map(([k, v]) => `<button role="radio" data-c="${k}" aria-checked="${f.cat === k}">${v}${k === "todas" ? "" : ` <small>${catCount(k)}</small>`}</button>`).join("")}</div>
+    <div class="brw-artists" id="brArtists" aria-label="Bandas destacadas"></div>
+    <div class="brw-count note" id="brCount"></div>
     <div class="brw-list" id="brList"></div>`;
-  const paint = () => {
-    const q = f.q.trim().toLowerCase();
-    const res = songs.filter(s => (f.cat === "todas" || (s.cat || "otras") === f.cat) && (f.dif === "todas" || difficulty(s.nivel) === f.dif) && (!q || (s.titulo + " " + s.artista).toLowerCase().includes(q)))
-      .sort((a, b) => (a.nivel || 1) - (b.nivel || 1) || a.titulo.localeCompare(b.titulo));
-    $("#brList", body).innerHTML = res.length ? res.map(s => {
-      const d = difficulty(s.nivel), seqs = list().filter(x => x.cancion === s.id), tb = tabForSong(s.titulo);
-      return `<div class="brw-row"><div class="brw-t"><b>${esc(s.titulo)}</b> <span class="dchip ${d}">${DIFF[d]}</span><small>${esc(s.artista)}${s.anio ? " · " + s.anio : ""} · ${esc(CATS[s.cat || "otras"])}${s.capo > 0 ? " · capo " + s.capo : s.capo < 0 ? " · ½ tono abajo" : ""}</small></div>
-        <div class="brw-seqs">${seqs.map(x => `<button class="btn small ${x.id === data.ajustes.secId ? "primary" : ""}" data-pick="${x.id}">${esc(x.nombre.split(" · ").slice(1).join(" · ") || "practicar")} <span class="note">${[...new Set(x.acordes.map(a => a.c))].join(" ")}</span></button>`).join("")}${tb ? `<button class="btn small" data-tab="${esc(tb.id)}">Tab</button>` : ""}</div></div>`;
-    }).join("") : `<p class="note">No hay canciones con estos filtros.</p>`;
-    $("#brList", body).querySelectorAll("[data-pick]").forEach(b => b.onclick = () => { data.ajustes.secId = b.dataset.pick; save(); closeSheet(); render(); });
-    $("#brList", body).querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { closeSheet(); window.dispatchEvent(new CustomEvent("riff:go", { detail: { view: "practicar", opts: { tab: "tabs", tabId: b.dataset.tab } } })); });
+
+  const paintQuick = () => {
+    const favN = songs.filter(s => s.fav).length;
+    const knownN = songs.filter(canPlayWithKnown).length;
+    const tabN = songs.filter(s => tabForSong(s.titulo)).length;
+    const pracN = songs.filter(s => s.estado === "practicando" || s.estado === "dominada").length;
+    const pills = [
+      ["todas", `Todas (${songs.length})`],
+      ["conocidos", `Con mis acordes (${knownN})`],
+      ["tab", `Con Tab (${tabN})`],
+      ["fav", `★ Favoritas (${favN})`],
+      ["practica", `En práctica (${pracN})`],
+      ["mias", `Mis progresiones (${mine.length})`],
+    ];
+    $("#brQuick", body).innerHTML = pills.map(([k, l]) => `<button role="radio" data-qk="${k}" aria-checked="${f.quick === k}">${esc(l)}</button>`).join("");
+    $("#brQuick", body).querySelectorAll("[data-qk]").forEach(b => b.onclick = () => {
+      f.quick = b.dataset.qk;
+      if (f.quick === "mias") f.artist = "";
+      save(); paintQuick(); paint();
+    });
   };
+
+  const paintArtists = basePool => {
+    const box = $("#brArtists", body);
+    if (f.quick === "mias") { box.hidden = true; return; }
+    const counts = new Map();
+    for (const s of basePool) if (s.artista) counts.set(s.artista, (counts.get(s.artista) || 0) + 1);
+    const top = [...counts.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 14);
+    if (!top.length && !f.artist) { box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = `<span class="brw-albl">Bandas:</span>` +
+      (f.artist && !top.some(([a]) => a === f.artist) ? `<button class="on" data-art="${esc(f.artist)}">${esc(f.artist)} ✕</button>` : "") +
+      top.map(([a, n]) => `<button class="${f.artist === a ? "on" : ""}" data-art="${esc(a)}">${esc(a)} <small>${n}</small></button>`).join("");
+    box.querySelectorAll("[data-art]").forEach(b => b.onclick = () => {
+      f.artist = f.artist === b.dataset.art ? "" : b.dataset.art;
+      save(); paint();
+    });
+  };
+
+  const matchQuery = (s, seqs, rawQ) => {
+    if (!rawQ) return true;
+    const text = `${s.titulo} ${s.artista} ${CATS[s.cat || "otras"] || ""}`.toLowerCase();
+    if (text.includes(rawQ)) return true;
+    const toks = rawQ.split(/[\s,]+/).filter(Boolean);
+    if (!toks.length) return true;
+    const songChords = new Set();
+    seqs.forEach(x => x.acordes.forEach(a => songChords.add(a.c.toLowerCase())));
+    return toks.every(tk => [...songChords].some(c => c === tk || c.startsWith(tk)));
+  };
+
+  const paint = () => {
+    const rawQ = f.q.trim().toLowerCase();
+    $("#brCats", body).hidden = f.quick === "mias";
+    $("#brDif", body).hidden = f.quick === "mias";
+    if (f.quick === "mias") {
+      paintArtists([]);
+      const res = mine.filter(x => !rawQ || `${x.nombre} ${x.acordes.map(a => a.c).join(" ")}`.toLowerCase().includes(rawQ));
+      $("#brCount", body).textContent = `${res.length} ${res.length === 1 ? "progresión propia o ejemplo" : "progresiones propias y ejemplos"}`;
+      $("#brList", body).innerHTML = res.length ? res.map(x => `
+        <div class="brw-row">
+          <div class="brw-head">
+            <button class="icon-btn brw-prev ${PRV.id === x.id ? "on" : ""}" data-sqprev="${esc(x.id)}" data-prevseq="${esc(x.id)}" title="Escuchar vista previa con banda">${PRV.id === x.id ? "■" : "▶"}</button>
+            <div class="brw-t"><b>${esc(x.nombre)}</b><small>${x.bpm} BPM · ${esc([...new Set(x.acordes.map(a => a.c))].join(" – ") || "Sin acordes")}</small></div>
+          </div>
+          <div class="brw-seqs"><button class="btn small ${x.id === data.ajustes.secId ? "primary" : ""}" data-pick="${esc(x.id)}">Practicar</button></div>
+        </div>`).join("") : `<p class="note">No hay progresiones con ese texto.</p>`;
+      bindList();
+      return;
+    }
+
+    const preArtist = songs.filter(s => {
+      if (f.cat !== "todas" && (s.cat || "otras") !== f.cat) return false;
+      if (f.dif !== "todas" && difficulty(s.nivel) !== f.dif) return false;
+      if (f.quick === "fav" && !s.fav) return false;
+      if (f.quick === "conocidos" && !canPlayWithKnown(s)) return false;
+      if (f.quick === "tab" && !tabForSong(s.titulo)) return false;
+      if (f.quick === "practica" && s.estado !== "practicando" && s.estado !== "dominada") return false;
+      return matchQuery(s, seqBySong.get(s.id) || [], rawQ);
+    });
+    paintArtists(preArtist);
+
+    const res = (f.artist ? preArtist.filter(s => s.artista === f.artist) : preArtist).sort((a, b) => {
+      if (f.sort === "artista") return (a.artista || "").localeCompare(b.artista || "") || a.titulo.localeCompare(b.titulo);
+      if (f.sort === "titulo") return a.titulo.localeCompare(b.titulo);
+      if (f.sort === "bpm") return (a.bpmMeta || 999) - (b.bpmMeta || 999) || a.titulo.localeCompare(b.titulo);
+      if (f.sort === "anio") return (a.anio || 9999) - (b.anio || 9999) || a.titulo.localeCompare(b.titulo);
+      return (a.nivel || 1) - (b.nivel || 1) || a.titulo.localeCompare(b.titulo);
+    });
+
+    $("#brCount", body).textContent = `Mostrando ${res.length} de ${songs.length} canciones${f.artist ? ` · Banda: ${f.artist}` : ""}${f.quick === "conocidos" ? ` · Acordes de tu nivel (${[...known].slice(0, 8).join(", ")}${known.size > 8 ? "…" : ""})` : ""}`;
+    $("#brList", body).innerHTML = res.length ? res.map(s => {
+      const d = difficulty(s.nivel), seqs = seqBySong.get(s.id) || [], tb = tabForSong(s.titulo);
+      const pSeq = seqs[0];
+      return `<div class="brw-row">
+        <div class="brw-head">
+          <button class="icon-btn brw-fav ${s.fav ? "on" : ""}" data-fav="${esc(s.id)}" aria-label="Favorita" title="${s.fav ? "Quitar de favoritas" : "Guardar en favoritas"}">${s.fav ? "★" : "☆"}</button>
+          ${pSeq ? `<button class="icon-btn brw-prev ${PRV.id === s.id ? "on" : ""}" data-sqprev="${esc(s.id)}" data-prevseq="${esc(pSeq.id)}" aria-label="Escuchar ${esc(s.titulo)}" title="Vista previa con banda">${PRV.id === s.id ? "■" : "▶"}</button>` : ""}
+          <div class="brw-t">
+            <b>${esc(s.titulo)}</b>
+            <span class="dchip ${d}">${DIFF[d]}</span>
+            ${s.bpmMeta ? `<span class="brw-bpm">${s.bpmMeta} BPM</span>` : ""}
+            <small>${esc(s.artista)}${s.anio ? " · " + s.anio : ""} · ${esc(CATS[s.cat || "otras"])}${s.capo > 0 ? " · capo " + s.capo : s.capo < 0 ? " · ½ tono abajo" : ""}</small>
+          </div>
+        </div>
+        <div class="brw-seqs">${seqs.map(x => {
+          const nm = x.nombre.split(" · ").slice(1).join(" · ") || "practicar";
+          const chList = [...new Set(x.acordes.map(a => a.c))];
+          return `<button class="btn small ${x.id === data.ajustes.secId ? "primary" : ""}" data-pick="${esc(x.id)}">${esc(nm)} <span class="note">${esc(chList.slice(0, 5).join(" "))}${chList.length > 5 ? "…" : ""}</span></button>`;
+        }).join("")}${tb ? `<button class="btn small brw-tabbtn" data-tab="${esc(tb.id)}" title="Practicar el riff o solo en Tabs con banda">Tab ↗</button>` : ""}</div>
+      </div>`;
+    }).join("") : `<p class="note">No hay canciones con estos filtros. Prueba quitar algún filtro o buscar otra banda.</p>`;
+    bindList();
+  };
+
+  function bindList() {
+    const box = $("#brList", body);
+    box.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => { stopPreview(); data.ajustes.secId = b.dataset.pick; save(); closeSheet(); render(); });
+    box.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { stopPreview(); closeSheet(); window.dispatchEvent(new CustomEvent("riff:go", { detail: { view: "practicar", opts: { tab: "tabs", tabId: b.dataset.tab } } })); });
+    box.querySelectorAll("[data-fav]").forEach(b => b.onclick = () => {
+      const s = songs.find(x => x.id === b.dataset.fav); if (!s) return;
+      s.fav = !s.fav; save(); paintQuick(); paint();
+    });
+    box.querySelectorAll("[data-prevseq]").forEach(b => b.onclick = () => {
+      const q = list().find(x => x.id === b.dataset.prevseq);
+      if (q) previewSequence(q, b.dataset.sqprev);
+    });
+  }
+
   body.querySelectorAll("[data-d]").forEach(b => b.onclick = () => { f.dif = b.dataset.d; body.querySelectorAll("[data-d]").forEach(x => x.setAttribute("aria-checked", x === b)); save(); paint(); });
   body.querySelectorAll("[data-c]").forEach(b => b.onclick = () => { f.cat = b.dataset.c; body.querySelectorAll("[data-c]").forEach(x => x.setAttribute("aria-checked", x === b)); save(); paint(); });
+  $("#brSort", body).onchange = e => { f.sort = e.target.value; save(); paint(); };
   $("#brQ", body).oninput = e => { f.q = e.target.value; paint(); };
+  paintQuick();
   paint();
-  setTimeout(() => $("#brQ", body).focus(), 50);
+  setTimeout(() => $("#brQ", body)?.focus(), 50);
 }

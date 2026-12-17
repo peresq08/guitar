@@ -6,6 +6,7 @@ import { data, save, tabs, saveTabs, toast, esc, practiceStart, practiceEnd, $ }
 import * as A from "../audio.js";
 import { parseTextTab, stdTuning } from "../tabs/texto.js";
 import { builtinTabs, builtinRiffs, builtinExercises, TAB_STYLES } from "../tabs/biblioteca.js";
+import { buildTabBacking } from "../tabs/banda.js";
 import { loadAlphaTab, readScore, listTracks, guessTrack, trackToTab, tuningLabel, tracksForBacking, fixTabTexts, fixText } from "../tabs/gp.js";
 import { TabStaff, fretMini, noteName, pcName, stringName, renderFullTab } from "../ui/tabstaff.js";
 import { findShapes, shapeHint } from "../tabs/formas.js";
@@ -65,7 +66,9 @@ export function mountTabs(container) {
    <div class="deck">
     <div class="deck-top">
       <select id="tbPick" aria-label="Elegir tab"></select>
-      <select id="tbSec" aria-label="Sección" style="flex:0 1 230px"></select>
+      <button class="btn small" id="tbBrowse" title="Buscar tab o riff por banda, estilo y dificultad"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>Canciones</button>
+      <select id="tbSec" aria-label="Sección" style="flex:0 1 210px"></select>
+      <button class="btn small" id="tbGoSeq" hidden title="Practicar los acordes de esta canción en Secuencias">Acordes ↗</button>
       <span id="tbBars" class="row" style="gap:6px" hidden><input type="number" id="tbA" min="1" aria-label="Desde el compás" style="width:70px"><span class="note">a</span><input type="number" id="tbB" min="1" aria-label="Hasta el compás" style="width:70px"></span>
     </div>
     <div id="tbStaffBox"><div class="tbtools">
@@ -107,6 +110,13 @@ export function mountTabs(container) {
   staff = new TabStaff($("#tbStaffBox", el), { onPick: i => jumpTo(i) });
   fb = new Feedback($("#tbStage", el));
   $("#tbPick", el).onchange = e => { stopAll(); data.ajustes.tabId = e.target.value; save(); render(); };
+  $("#tbBrowse", el).onclick = () => { if (!L.run && !T.run) openTabBrowser(); };
+  $("#tbGoSeq", el).onclick = () => {
+    if (L.run || T.run) return;
+    stopAll();
+    const seq = seqForTab(curTab());
+    if (seq) window.dispatchEvent(new CustomEvent("riff:go", { detail: { view: "practicar", opts: { tab: "secuencia", seq: seq.id } } }));
+  };
   $("#tbSec", el).onchange = e => {
     stopAll(); const t = curTab(), p = prog(t), v = e.target.value;
     if (v === "all") p.sel = null;
@@ -160,11 +170,21 @@ function previewTab(id) {
   listen(true);
 }
 function paintPreview() {
-  el?.querySelectorAll("[data-prev]").forEach(b => {
+  document.querySelectorAll("[data-prev]").forEach(b => {
     const on = PL.run && PL.preview && b.dataset.prev === data.ajustes.tabId;
     b.textContent = on ? "■" : "▶"; b.classList.toggle("on", on);
-    b.setAttribute("aria-label", (on ? "Detener la vista previa de " : "Vista previa de ") + b.closest("li").querySelector("b").textContent);
+    const nm = b.closest("li, .brw-row")?.querySelector("b")?.textContent || "";
+    b.setAttribute("aria-label", (on ? "Detener la vista previa de " : "Vista previa de ") + nm);
   });
+}
+function seqForTab(t) {
+  if (!t) return null;
+  const q = (t.cancion || t.titulo || "").trim().toLowerCase();
+  if (!q) return null;
+  const song = (data.canciones || []).find(s => (s.titulo || "").trim().toLowerCase() === q);
+  if (!song) return null;
+  const seqs = (data.secuencias || []).filter(x => x.cancion === song.id);
+  return seqs[0] || null;
 }
 function stopAll() { if (L.run) learnStop(); if (T.run) tempoStop(); if (PL.run) stopListen(); }
 
@@ -180,6 +200,7 @@ function render() {
   const ej = builtinExercises().map(x => `<option value="${esc(x.id)}">${esc(x.titulo)}</option>`).join("");
   pick.innerHTML = (mine ? `<optgroup label="Tus tabs">${mine}</optgroup>` : "") + rfGroups + `<optgroup label="Ejercicios">${ej}</optgroup>`;
   pick.value = t.id;
+  $("#tbGoSeq", el).hidden = !seqForTab(t);
   $("#tbMic", el).checked = data.ajustes.tabMic !== false;
   $("#tbLoop", el).checked = !!data.ajustes.tabLoop;
   $("#tbGuide", el).checked = !!data.ajustes.tabGuide;
@@ -251,7 +272,7 @@ function show() {
   const sh = shapeAt(t, i);
   if (sh) where.insertAdjacentHTML("beforeend", `<span class="tbshape" title="Pon la mano en esta forma de acorde y toca las notas sin moverla">Mano en <b>${esc(shapeHint(sh.shape))}</b></span>`);
   $("#tbFret", el).innerHTML = fretMini(t, e.n, nx && i < r.to ? nx.n : [], sh ? sh.shape : null);
-  $("#tbSub", el).textContent = `Compás ${e.c + 1} · nota ${i - r.from + 1} de ${r.to - r.from + 1}${isStd(t) ? "" : prog(t).afin === "std" ? " · tu guitarra en estándar" : " · afina " + tuningName(t).short}`;
+  $("#tbSub", el).textContent = `Compás ${e.c + 1} · nota ${i - r.from + 1} de ${r.to - r.from + 1}${t.capo ? ` · cejilla ${t.capo}º` : ""}${isStd(t) ? "" : prog(t).afin === "std" ? " · tu guitarra en estándar" : " · afina " + tuningName(t).short}`;
 }
 function techText(fl) {
   const out = [];
@@ -627,11 +648,20 @@ function stopListen() {
 }
 
 /* ---------- Acompañamiento: las demás pistas del archivo de Guitar Pro ---------- */
-const TIPO = { guitarra: "Guitarra", bajo: "Bajo", bateria: "Batería", voz: "Voz (melodía)", teclado: "Teclado" };
+const TIPO = { guitarra: "Guitarra rítmica", bajo: "Bajo", bateria: "Batería", voz: "Voz (melodía)", teclado: "Teclado / Pad" };
 const mixOn = (t, x) => { const m = progBase(t).mix || {}; return m[x.i] ?? (x.tipo !== "voz"); };
 const mixVol = t => progBase(t).mixVol ?? .8;
-// Pistas de acompañamiento: todas menos la que estás aprendiendo
-const backing = t => (t.acomp || []).filter(x => x.i !== (t.pistaIdx ?? -1));
+// Pistas de acompañamiento: todas menos la que estás aprendiendo (las tabs de texto generan banda automática si no traen)
+const backing = t => {
+  if (!t) return [];
+  if (t.fuente === "texto" && !t.acomp) t.acomp = buildTabBacking(t);
+  return (t.acomp || []).filter(x => x.i !== (t.pistaIdx ?? -1));
+};
+function backingShift(t) {
+  if (prog(t).afin !== "std" || isStd(t)) return 0;
+  const st = stdTuning(t.cuerdas), d0 = st[0] - t.afin[0];
+  return t.afin.every((m, i) => st[i] - m === d0) ? d0 : 0;
+}
 function backingList(t, tl, fromSec) {
   if (!backing(t).length) return [];
   const out = [];
@@ -640,7 +670,7 @@ function backingList(t, tl, fromSec) {
     for (const [tick, d, ms] of x.ev) {
       if (tick < tl.startTick || tick >= tl.endTick) continue;
       const s0 = tl.sec(tick); if (s0 < fromSec) continue;
-      out.push({ s: s0, d: Math.max(.08, tl.sec(Math.min(tick + d, tl.endTick)) - s0), ms, tipo: x.tipo, vol: x.vol });
+      out.push({ s: s0, d: Math.max(.08, tl.sec(Math.min(tick + d, tl.endTick)) - s0), ms, tipo: x.tipo, vol: x.vol, tone: x.tone });
     }
   }
   return out.sort((a, b) => a.s - b.s);
@@ -649,23 +679,27 @@ const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
 function playBacking(x, when, t) {
   const v = x.vol * mixVol(t);
   if (x.tipo === "bateria") { for (const m of x.ms) drum(m, when, v); return; }
-  if (x.tipo === "bajo") { A.bass(x.ms[0], when, Math.max(.12, Math.min(x.d, 1.6)), .75 * v); return; }
-  if (x.tipo === "voz") { x.ms.forEach(m => A.beep(mtof(m), Math.max(.18, Math.min(x.d, 1.6)), when, .05 * v, "triangle")); return; }
-  x.ms.forEach((m, q) => A.pluck(m, when + q * .012, .15 * v, Math.min(2.2, x.d + .2)));
+  const sh = backingShift(t);
+  if (x.tipo === "bajo") { A.bass(x.ms[0] + sh, when, Math.max(.12, Math.min(x.d, 1.6)), .78 * v); return; }
+  if (x.tipo === "teclado") { A.pad(x.ms.map(m => m + sh), when, Math.max(.25, Math.min(x.d, 3.2)), .68 * v); return; }
+  if (x.tipo === "voz") { x.ms.forEach(m => A.beep(mtof(m + sh), Math.max(.18, Math.min(x.d, 1.6)), when, .05 * v, "triangle")); return; }
+  x.ms.forEach((m, q) => A.pluck(m + sh, when + q * .014, .16 * v, Math.min(2.2, x.d + .2), { tone: x.tone || "acustica" }));
 }
 function drum(m, t, v) {
   if (m === 35 || m === 36) A.kick(t, .9 * v);
   else if (m >= 37 && m <= 40) A.snare(t, .75 * v);
   else if (m === 42 || m === 44) A.hat(t, .45 * v);
   else if (m === 46) A.hat(t, .5 * v, true);
-  else if (m === 49 || m === 52 || m === 55 || m === 57) A.hat(t, .8 * v, true);
+  else if (m === 49 || m === 52 || m === 55 || m === 57) A.crash(t, .72 * v);
   else if (m === 51 || m === 53 || m === 59) A.hat(t, .35 * v);
-  else if (m >= 41 && m <= 50) A.kick(t, .5 * v);
+  else if (m >= 41 && m <= 50) A.tom(m <= 43 ? 105 : m <= 47 ? 145 : 185, t, .7 * v);
 }
 function paintMix() {
   const t = curTab(), b = $("#tbMix", el), bk = backing(t);
   b.hidden = !bk.length && !(t.pistas?.length > 1);
-  b.textContent = t.pistas?.length > 1 ? `Pistas · ${t.pista}` : `Pistas ${bk.filter(x => mixOn(t, x)).length}/${bk.length}`;
+  const onCount = bk.filter(x => mixOn(t, x)).length;
+  b.textContent = t.pistas?.length > 1 ? `Pistas · ${t.pista}` : `Banda ${onCount}/${bk.length}`;
+  b.classList.toggle("on", onCount > 0);
 }
 async function switchTrack(t, i) {
   if (t.pistaIdx === i) return true;
@@ -678,19 +712,32 @@ async function switchTrack(t, i) {
 }
 function openMixer() {
   const t = curTab(), bk = backing(t); if (!bk.length && !(t.pistas?.length > 1)) return;
-  const { body } = sheet("Pistas", () => paintMix());
+  const { body } = sheet(t.pistas?.length > 1 ? "Pistas y banda" : "Banda de acompañamiento", () => paintMix());
   const learn = t.pistas?.length > 1 ? `<div class="label">Pista que aprendes</div>
     <ul class="cal-list tbtracks">${t.pistas.map(x => `<li><label><input type="radio" name="tbLearn" value="${x.i}" ${x.i === t.pistaIdx ? "checked" : ""}>
       <span><b>${esc(x.nombre)}</b><small>${x.cuerdas} cuerdas · ${esc(x.afinacion)} · ${x.notas} notas</small></span></label></li>`).join("")}</ul>
     <p class="note">Tu avance (secciones, récords y compases difíciles) se guarda por separado para cada pista.</p>` : "";
   body.innerHTML = `${learn}
-    ${bk.length ? `<div class="label">Acompañamiento</div><p class="sheet-lead">Elige qué pistas suenan contigo al escuchar y al tocar con tempo. Tu pista (<b>${esc(t.pista)}</b>) suena con <i>Escuchar</i> o con el <i>Sonido guía</i>.</p>
+    ${bk.length ? `<div class="row between" style="align-items:center"><div class="label">Banda que toca contigo</div>
+      <div class="row" style="gap:6px"><button class="btn small" id="tbBandAll">Activar todas</button><button class="btn small" id="tbBandNone">Silenciar</button></div></div>
+    <p class="sheet-lead">Elige qué instrumentos suenan contigo al pulsar <b>Escuchar</b> y al practicar <b>Con tempo</b>. Tu pista (<b>${esc(t.pista)}</b>) suena con <i>Escuchar</i> o con el <i>Sonido guía</i>.</p>
     <ul class="cal-list" id="tbMixList">${bk.map(x => `<li><label class="switch" style="width:100%"><input type="checkbox" data-mix="${x.i}" ${mixOn(t, x) ? "checked" : ""}> <span><b>${esc(x.nombre)}</b> <small class="note">· ${TIPO[x.tipo] || x.tipo}</small></span></label></li>`).join("")}</ul>
-    <label class="ms-meter">Volumen <input type="range" id="tbMixVol" min="0.1" max="1.5" step="0.05" value="${mixVol(t)}" style="accent-color:var(--amber-2)"></label>
-    <p class="note">Si calificas con el micrófono, usa audífonos: así el micrófono no confunde el acompañamiento con tu guitarra.</p>` : ""}
+    <label class="ms-meter">Volumen de la banda <input type="range" id="tbMixVol" min="0.1" max="1.5" step="0.05" value="${mixVol(t)}" style="accent-color:var(--amber-2)"></label>
+    <p class="note">Si calificas con el micrófono, usa audífonos: así el micrófono no confunde la banda con tu guitarra.</p>` : ""}
     ${t.fuente === "gp" && !t.pistas ? `<p class="note">Esta tab se importó antes de poder cambiar de pista. Para elegir otra guitarra, vuelve a importar el archivo.</p>` : ""}
-    <div class="row sheet-foot"><button class="btn primary" data-close>Listo</button></div>`;
-  body.querySelectorAll("[data-mix]").forEach(c => c.onchange = () => { const p = progBase(t); p.mix = p.mix || {}; p.mix[c.dataset.mix] = c.checked; save(); });
+    <div class="row between sheet-foot"><button class="btn" id="tbBandTest">${PL.run ? "Detener prueba" : "▶ Escuchar con banda"}</button><button class="btn primary" data-close>Listo</button></div>`;
+  const syncAll = on => {
+    const p = progBase(t); p.mix = p.mix || {};
+    body.querySelectorAll("[data-mix]").forEach(c => { c.checked = on; p.mix[c.dataset.mix] = on; });
+    save(); paintMix();
+  };
+  $("#tbBandAll", body)?.addEventListener("click", () => syncAll(true));
+  $("#tbBandNone", body)?.addEventListener("click", () => syncAll(false));
+  $("#tbBandTest", body)?.addEventListener("click", e => {
+    if (PL.run) { stopListen(); e.currentTarget.textContent = "▶ Escuchar con banda"; }
+    else { listen(false); e.currentTarget.textContent = "Detener prueba"; }
+  });
+  body.querySelectorAll("[data-mix]").forEach(c => c.onchange = () => { const p = progBase(t); p.mix = p.mix || {}; p.mix[c.dataset.mix] = c.checked; save(); paintMix(); });
   $("#tbMixVol", body)?.addEventListener("input", e => { progBase(t).mixVol = +e.target.value; save(); });
   body.querySelectorAll("input[name=tbLearn]").forEach(r => r.onchange = async () => {
     const ok = await switchTrack(t, +r.value);
@@ -740,6 +787,142 @@ function openSettings() {
   $("#tbMicSet", body).onclick = () => { closeSheet(); openMicSettings({ title: "Micrófono", rhythm: true }); };
 }
 
+/* ---------- Buscador modal de tabs y riffs ---------- */
+function openTabBrowser() {
+  const f = data.ajustes.tabFilt = Object.assign({ style: "todas", dif: "todas", q: "", artist: "", sort: "dif" }, data.ajustes.tabFilt || {});
+  const favs = () => (data.ajustes.tabFavs = data.ajustes.tabFavs || {});
+  const { body } = sheet("Elegir tab, riff o ejercicio", () => { if (PL.run && PL.preview) stopListen(); });
+  body.closest(".sheet").classList.add("wide");
+  const allRiffs = builtinRiffs(), allEjs = builtinExercises();
+
+  body.innerHTML = `
+    <div class="brw-filters">
+      <input type="search" id="tbBrQ" placeholder="Buscar riff, canción o banda (ej. Metallica, Soda Stereo)…" value="${esc(f.q)}" aria-label="Buscar tab o artista">
+      <select id="tbBrSort" aria-label="Ordenar por" style="flex:0 1 170px">
+        <option value="dif" ${f.sort === "dif" ? "selected" : ""}>Orden: Dificultad</option>
+        <option value="artista" ${f.sort === "artista" ? "selected" : ""}>Orden: Banda / Artista</option>
+        <option value="titulo" ${f.sort === "titulo" ? "selected" : ""}>Orden: Título (A–Z)</option>
+        <option value="bpm" ${f.sort === "bpm" ? "selected" : ""}>Orden: Tempo (BPM)</option>
+      </select>
+      <div class="seg" role="radiogroup" aria-label="Dificultad" id="tbBrDif">
+        ${[["todas", "Toda dif."], ["facil", "Fácil"], ["media", "Media"], ["avanzada", "Avanz."]].map(([k, l]) => `<button role="radio" data-d="${k}" aria-checked="${f.dif === k}">${l}</button>`).join("")}
+      </div>
+    </div>
+    <div class="brw-quick" role="radiogroup" aria-label="Categoría de tab" id="tbBrCats"></div>
+    <div class="brw-artists" id="tbBrArtists" aria-label="Bandas destacadas"></div>
+    <div class="brw-count note" id="tbBrCount"></div>
+    <div class="brw-list" id="tbBrList"></div>`;
+
+  const paintCats = () => {
+    const fv = favs();
+    const favCount = [...tabs, ...allRiffs, ...allEjs].filter(x => fv[x.id]).length;
+    const items = [
+      ["todas", `Todos los riffs (${allRiffs.length})`],
+      ...Object.entries(TAB_STYLES).filter(([k]) => k !== "todas").map(([k, l]) => [k, `${l} (${allRiffs.filter(x => (x.tipo || "rock") === k).length})`]),
+      ["fav", `★ Favoritas (${favCount})`],
+      ...(tabs.length ? [["mias", `Tus tabs (${tabs.length})`]] : []),
+      ["ej", `Ejercicios (${allEjs.length})`],
+    ];
+    $("#tbBrCats", body).innerHTML = items.map(([k, l]) => `<button role="radio" data-st="${k}" aria-checked="${f.style === k}">${esc(l)}</button>`).join("");
+    $("#tbBrCats", body).querySelectorAll("[data-st]").forEach(b => b.onclick = () => {
+      f.style = b.dataset.st;
+      if (f.style === "ej" || f.style === "mias") f.artist = "";
+      save(); paintCats(); paint();
+    });
+  };
+
+  const paint = () => {
+    const q = f.q.trim().toLowerCase(), fv = favs();
+    const poolBase = f.style === "ej" ? allEjs : f.style === "mias" ? tabs : f.style === "fav" ? [...tabs, ...allRiffs, ...allEjs].filter(x => fv[x.id]) : allRiffs;
+    const preArtist = poolBase.filter(x => {
+      if (!["todas", "ej", "mias", "fav"].includes(f.style) && (x.tipo || "rock") !== f.style) return false;
+      const nv = x.nivel || 2;
+      if (f.dif === "facil" && nv > 2) return false;
+      if (f.dif === "media" && nv !== 3) return false;
+      if (f.dif === "avanzada" && nv < 4) return false;
+      return !q || `${x.titulo} ${x.artista || ""}`.toLowerCase().includes(q);
+    });
+
+    const aBox = $("#tbBrArtists", body);
+    if (f.style === "ej" || f.style === "mias") {
+      aBox.hidden = true;
+    } else {
+      const counts = new Map();
+      for (const x of preArtist) if (x.artista && !x.ejercicio) counts.set(x.artista, (counts.get(x.artista) || 0) + 1);
+      const top = [...counts.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 14);
+      aBox.hidden = !top.length && !f.artist;
+      if (!aBox.hidden) {
+        aBox.innerHTML = `<span class="brw-albl">Bandas:</span>` +
+          (f.artist && !top.some(([a]) => a === f.artist) ? `<button class="on" data-art="${esc(f.artist)}">${esc(f.artist)} ✕</button>` : "") +
+          top.map(([a, n]) => `<button class="${f.artist === a ? "on" : ""}" data-art="${esc(a)}">${esc(a)} <small>${n}</small></button>`).join("");
+        aBox.querySelectorAll("[data-art]").forEach(b => b.onclick = () => {
+          f.artist = f.artist === b.dataset.art ? "" : b.dataset.art;
+          save(); paint();
+        });
+      }
+    }
+
+    const res = (f.artist ? preArtist.filter(x => x.artista === f.artist) : preArtist).slice().sort((a, b) => {
+      if (f.sort === "artista") return (a.artista || "").localeCompare(b.artista || "") || a.titulo.localeCompare(b.titulo);
+      if (f.sort === "titulo") return a.titulo.localeCompare(b.titulo);
+      if (f.sort === "bpm") return (a.tempo || 999) - (b.tempo || 999) || a.titulo.localeCompare(b.titulo);
+      return (a.nivel || 2) - (b.nivel || 2) || a.titulo.localeCompare(b.titulo);
+    });
+
+    $("#tbBrCount", body).textContent = `Mostrando ${res.length} ${res.length === 1 ? "tab" : "tabs"}${f.artist ? ` · Banda: ${f.artist}` : ""} · todas con banda multipista`;
+    const cur = curTab();
+    $("#tbBrList", body).innerHTML = res.length ? res.map(x => {
+      const nv = x.nivel || 2;
+      const dClass = nv <= 2 ? "facil" : nv === 3 ? "intermedia" : "avanzada";
+      const dLab = nv <= 2 ? "Fácil" : nv === 3 ? "Media" : "Avanzada";
+      const notas = x.notas ?? x.ev.reduce((a, e) => a + e.n.length, 0);
+      const bk = backing(x);
+      const seq = seqForTab(x);
+      const isOn = PL.run && PL.preview && data.ajustes.tabId === x.id;
+      return `<div class="brw-row">
+        <div class="brw-head">
+          <button class="icon-btn brw-fav ${fv[x.id] ? "on" : ""}" data-fav="${esc(x.id)}" aria-label="Favorita" title="${fv[x.id] ? "Quitar de favoritas" : "Guardar en favoritas"}">${fv[x.id] ? "★" : "☆"}</button>
+          <button class="icon-btn brw-prev ${isOn ? "on" : ""}" data-prev="${esc(x.id)}" aria-label="Vista previa de ${esc(x.titulo)}" title="Escuchar tab con banda">${isOn ? "■" : "▶"}</button>
+          <div class="brw-t">
+            <b>${esc(x.titulo)}</b>
+            ${x.nivel ? `<span class="dchip ${dClass}">${dLab}</span>` : ""}
+            ${x.tempo ? `<span class="brw-bpm">${x.tempo} BPM</span>` : ""}
+            <small>${esc([x.artista, `${x.compases.length} compases`, `${notas} notas`, bk.length ? `Banda ${bk.length} pistas` : null, x.capo ? `cejilla ${x.capo}º` : null, !isStd(x) ? tuningName(x).short : null].filter(Boolean).join(" · "))}</small>
+          </div>
+        </div>
+        <div class="brw-seqs">
+          <button class="btn small ${x.id === cur.id ? "primary" : ""}" data-pick="${esc(x.id)}">Abrir tab</button>
+          ${seq ? `<button class="btn small" data-seq="${esc(seq.id)}" title="Practicar acordes de esta canción">Acordes ↗</button>` : ""}
+        </div>
+      </div>`;
+    }).join("") : `<p class="note">No hay tabs con estos filtros.</p>`;
+
+    const box = $("#tbBrList", body);
+    box.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => { showTab(b.dataset.pick); closeSheet(); });
+    box.querySelectorAll("[data-prev]").forEach(b => b.onclick = () => previewTab(b.dataset.prev));
+    box.querySelectorAll("[data-fav]").forEach(b => b.onclick = () => {
+      const id = b.dataset.fav;
+      if (fv[id]) delete fv[id]; else fv[id] = 1;
+      save(); paintCats(); paint();
+    });
+    box.querySelectorAll("[data-seq]").forEach(b => b.onclick = () => {
+      stopAll(); closeSheet();
+      window.dispatchEvent(new CustomEvent("riff:go", { detail: { view: "practicar", opts: { tab: "secuencia", seq: b.dataset.seq } } }));
+    });
+  };
+
+  body.querySelectorAll("[data-d]").forEach(b => b.onclick = () => {
+    f.dif = b.dataset.d;
+    body.querySelectorAll("[data-d]").forEach(x => x.setAttribute("aria-checked", x === b));
+    save(); paint();
+  });
+  $("#tbBrSort", body).onchange = e => { f.sort = e.target.value; save(); paint(); };
+  $("#tbBrQ", body).oninput = e => { f.q = e.target.value; paint(); };
+  paintCats();
+  paint();
+  setTimeout(() => $("#tbBrQ", body)?.focus(), 50);
+}
+
 /* ---------- Inicio y vista completa ---------- */
 function goStart() {
   const t = curTab(), r = range(t);
@@ -776,16 +959,20 @@ function timeline(t, r, speed) {
   const bar = {}; let sec = 0;
   for (let k = a; k <= b; k++) {
     if (C[k].bpm) bpm = C[k].bpm;
-    const len = (k + 1 < C.length ? C[k + 1].s : C[k].s + 960 * 4 * C[k].n / C[k].d) - C[k].s;
-    bar[k] = { s: sec, bpm, spt: 60 / (bpm * speed * 960) }; sec += len * bar[k].spt;
+    const defaultLen = C[k].len || (960 * 4 * C[k].n / C[k].d);
+    const len = k + 1 < C.length ? C[k + 1].s - C[k].s : defaultLen;
+    bar[k] = { s: sec, bpm, len, spt: 60 / (bpm * speed * 960) }; sec += len * bar[k].spt;
   }
   const at = (tick, k) => bar[k].s + (tick - C[k].s) * bar[k].spt;
   const times = []; for (let i = r.from; i <= r.to; i++) times.push(at(t.ev[i].t, t.ev[i].c));
   const last = t.ev[r.to], end = Math.min(sec, at(last.t + last.d, last.c) + .2);
   const beats = [];
-  for (let k = a; k <= b; k++) { const bt = 960 * 4 / C[k].d; for (let j = 0; j < C[k].n; j++) beats.push({ t: at(C[k].s + j * bt, k), acc: j === 0 }); }
+  for (let k = a; k <= b; k++) {
+    const bt = 960 * 4 / C[k].d, nBeats = Math.max(C[k].n, Math.round(bar[k].len / bt));
+    for (let j = 0; j < nBeats; j++) beats.push({ t: at(C[k].s + j * bt, k), acc: j % C[k].n === 0 });
+  }
   const beat0 = 60 / (bar[a].bpm * speed) * 4 / C[a].d, nIn = C[a].n;
-  const startTick = C[a].s, endTick = b + 1 < C.length ? C[b + 1].s : C[b].s + 960 * 4 * C[b].n / C[b].d;
+  const startTick = C[a].s, endTick = b + 1 < C.length ? C[b + 1].s : C[b].s + bar[b].len;
   const secOf = tick => { let k = a; while (k < b && C[k + 1].s <= tick) k++; return at(tick, k); };
   return { times, end, beats, countIn: { n: nIn, dur: beat0 }, startTick, endTick, sec: secOf };
 }

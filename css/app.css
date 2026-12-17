@@ -999,3 +999,33 @@ select optgroup{font-weight:700;color:var(--muted)}
 .hm-1{background:color-mix(in srgb,var(--accent) 32%,var(--line))}
 .hm-2{background:color-mix(in srgb,var(--accent) 65%,var(--line))}
 .hm-3{background:var(--accent)}
+
+/* =====================================================================
+   v4.2 · Selector avanzado de canciones, secciones y mezclador de banda
+   ===================================================================== */
+.song-pick{display:inline-flex;align-items:center;justify-content:space-between;gap:10px;flex:1 1 210px;min-width:165px;min-height:40px;padding:4px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);cursor:pointer;text-align:left;transition:border-color .15s,background .15s}
+.song-pick:hover:not(:disabled){border-color:rgba(242,163,58,.55);background:rgba(242,163,58,.08)}
+.song-pick:disabled{opacity:.55;cursor:not-allowed}
+.song-pick .sp-main{display:flex;flex-direction:column;min-width:0;line-height:1.12}
+.song-pick .sp-main b{font-family:var(--display);font-weight:800;font-size:1.05rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.song-pick .sp-main small{font-size:.75rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.song-pick .sp-chev{color:var(--muted);font-size:.9rem;flex:0 0 auto}
+#tbBrowse{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto}
+#tbMix.on,#sqBandMix.on{border-color:rgba(242,163,58,.55);color:var(--accent);background:var(--soft)}
+
+.brw-quick{display:flex;flex-wrap:wrap;gap:6px}
+.brw-quick button{border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--ink);border-radius:99px;padding:5px 11px;font:600 .83rem var(--body);cursor:pointer}
+.brw-quick button[aria-checked="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.brw-artists{display:flex;flex-wrap:wrap;gap:5px;align-items:center;padding:4px 0 2px}
+.brw-albl{font-size:.78rem;font-weight:700;color:var(--muted);margin-right:2px}
+.brw-artists button{border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:8px;padding:3px 9px;font:600 .8rem var(--body);cursor:pointer;transition:border-color .12s,background .12s}
+.brw-artists button small{color:var(--muted);font-family:var(--mono);font-size:.73rem;margin-left:3px}
+.brw-artists button:hover{border-color:rgba(242,163,58,.45)}
+.brw-artists button.on{background:var(--soft);border-color:rgba(242,163,58,.65);color:var(--accent)}
+.brw-count{margin:0;font-size:.81rem}
+.brw-head{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 260px}
+.brw-fav,.brw-prev{width:34px;height:34px;flex:0 0 auto;border-radius:50%;font-size:.95rem}
+.brw-fav.on{color:var(--accent);border-color:rgba(242,163,58,.55)}
+.brw-prev.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.brw-bpm{font-family:var(--mono);font-size:.72rem;color:var(--muted);padding:1px 6px;border-radius:6px;background:rgba(255,255,255,.05);border:1px solid var(--line)}
+.brw-tabbtn{border-color:rgba(242,163,58,.4);color:var(--accent)}

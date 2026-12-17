@@ -125,80 +125,179 @@ export function hat(t, vol = 1, open = false) {
   const g = a.createGain(), d = open ? .22 : .045; g.gain.setValueAtTime(.16 * vol, t); g.gain.exponentialRampToValueAtTime(.001, t + d);
   s.connect(f).connect(g).connect(master); s.start(t, Math.random() * .5); s.stop(t + d + .02);
 }
+export function crash(t, vol = 1) {
+  const a = ctx(); if (!a) return;
+  const s = a.createBufferSource(); s.buffer = noise();
+  const bp = a.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 5200; bp.Q.value = .45;
+  const hp = a.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 3200;
+  const g = a.createGain(); g.gain.setValueAtTime(.28 * vol, t); g.gain.exponentialRampToValueAtTime(.001, t + .85);
+  s.connect(bp).connect(hp).connect(g).connect(master); s.start(t, Math.random() * .2); s.stop(t + .9);
+}
+export function tom(freq = 140, t = 0, vol = 1) {
+  const a = ctx(); if (!a) return; const w = t || a.currentTime;
+  const o = a.createOscillator(), g = a.createGain();
+  o.frequency.setValueAtTime(freq, w); o.frequency.exponentialRampToValueAtTime(freq * .46, w + .16);
+  g.gain.setValueAtTime(.65 * vol, w); g.gain.exponentialRampToValueAtTime(.001, w + .24);
+  o.connect(g).connect(master); o.start(w); o.stop(w + .26);
+}
 export function bass(midi, t, dur, vol = 1) {
   const a = ctx(), o = a.createOscillator(), f = a.createBiquadFilter(), g = a.createGain();
   o.type = "sawtooth"; o.frequency.value = mtof(midi);
-  f.type = "lowpass"; f.frequency.setValueAtTime(900, t); f.frequency.exponentialRampToValueAtTime(260, t + dur); f.Q.value = 2;
-  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.32 * vol, t + .008); g.gain.setTargetAtTime(0, t + dur * .85, .03);
+  f.type = "lowpass"; f.frequency.setValueAtTime(950, t); f.frequency.exponentialRampToValueAtTime(260, t + dur); f.Q.value = 2;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.34 * vol, t + .008); g.gain.setTargetAtTime(0, t + dur * .85, .03);
   o.connect(f).connect(g).connect(master); o.start(t); o.stop(t + dur + .2);
 }
-// Banda virtual (batería y bajo) para acompañar secuencias según el estilo del rasgueo
-export function playBandSlot(style, rootMidi, stepInBar, spb, when, slotDur, vol = .7) {
-  const a = ctx(); if (!a) return;
-  let b = rootMidi || 40;
+// Teclado / pad cálido con ligero chorus ochentero para sostener la armonía de la banda
+export function pad(midis, t, dur = 1.6, vol = 1) {
+  const a = ctx(); if (!a || !midis?.length) return; const w = t || a.currentTime;
+  const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 1350; lp.Q.value = .7;
+  const g = a.createGain();
+  const perNote = .09 * vol / Math.sqrt(midis.length);
+  g.gain.setValueAtTime(.0001, w);
+  g.gain.linearRampToValueAtTime(perNote * midis.length, w + Math.min(.09, dur * .25));
+  g.gain.setTargetAtTime(.0001, w + dur * .82, .09);
+  lp.connect(g).connect(master);
+  for (const m of midis.slice(0, 4)) {
+    const f0 = mtof(m < 48 ? m + 12 : m > 76 ? m - 12 : m);
+    for (const det of [-5, 5]) {
+      const o = a.createOscillator();
+      o.type = det < 0 ? "triangle" : "sawtooth";
+      o.frequency.value = f0; o.detune.value = det;
+      const ng = a.createGain(); ng.gain.value = det < 0 ? .65 : .35;
+      o.connect(ng).connect(lp);
+      o.start(w); o.stop(w + dur + .35);
+    }
+  }
+}
+function normBass(m) {
+  let b = m || 40;
   while (b > 43) b -= 12;
   while (b < 28) b += 12;
+  return b;
+}
+function walkNote(b, nextRoot, fifth) {
+  if (nextRoot == null) return fifth;
+  const nb = normBass(nextRoot);
+  if (nb === b) return fifth;
+  return nb > b ? (nb - 1 >= 28 ? nb - 1 : b + 2) : (nb + 1 <= 45 ? nb + 1 : fifth);
+}
+// Banda virtual (batería, bajo y teclado opcional) para acompañar secuencias según el estilo del rasgueo
+export function playBandSlot(style, rootMidi, stepInBar, spb, when, slotDur, vol = .7, opts = {}) {
+  const a = ctx(); if (!a) return;
+  const { drums = true, bass: bassOn = true, keys = false, chordMidis = null, nextRoot = null, isSectionStart = false, isFillBar = false } = opts || {};
+  const b = normBass(rootMidi);
   const fifth = b + 7 <= 45 ? b + 7 : b - 5;
+  const walk = walkNote(b, nextRoot, fifth);
   const beat = Math.floor(stepInBar / spb) % 4, sub = stepInBar % spb;
   const is8th = spb <= 2 || sub % 2 === 0;
+
+  if (keys && chordMidis?.length && beat === 0 && sub === 0) {
+    pad(chordMidis, when, slotDur * spb * 3.8, .55 * vol);
+  }
+  if (drums && isSectionStart && beat === 0 && sub === 0) crash(when, .65 * vol);
+
+  // Redoble (fill) de batería en el 4º tiempo cada 4 compases
+  const inFill = drums && isFillBar && beat === 3;
+  if (inFill) {
+    if (sub === 0) { snare(when, .75 * vol); tom(185, when, .6 * vol); }
+    else if (spb >= 2 && sub === Math.floor(spb / 2)) tom(140, when, .68 * vol);
+    else if (spb >= 4 && sub === 3) tom(105, when, .72 * vol);
+  }
+
   if (style === "galope") {
     if (sub === 0 || sub === 2 || sub === 3) {
-      if (beat === 0 || beat === 2) kick(when, (sub === 0 ? .85 : .55) * vol);
-      bass(b, when, slotDur * .85, (sub === 0 ? .7 : .5) * vol);
+      if (drums && !inFill && (beat === 0 || beat === 2)) kick(when, (sub === 0 ? .88 : .56) * vol);
+      if (bassOn) bass(beat === 3 && sub === 3 ? walk : b, when, slotDur * .85, (sub === 0 ? .74 : .54) * vol);
     }
-    if ((beat === 1 || beat === 3) && sub === 0) snare(when, .75 * vol);
-    if (is8th) hat(when, .38 * vol);
+    if (drums && !inFill && (beat === 1 || beat === 3) && sub === 0) snare(when, .78 * vol);
+    if (drums && !inFill && is8th) hat(when, .4 * vol, beat === 3 && sub === 0);
     return;
   }
   if (style === "shuffle") {
-    if ((beat === 0 || beat === 2) && sub === 0) kick(when, .8 * vol);
-    if ((beat === 1 || beat === 3) && sub === 0) snare(when, .68 * vol);
-    if (sub === 0 || sub === 2) hat(when, (sub === 0 ? .45 : .3) * vol);
-    if (sub === 0) bass(beat === 2 ? fifth : b, when, slotDur * 1.8, .65 * vol);
-    else if (sub === 2) bass(b, when, slotDur * .9, .45 * vol);
+    if (drums && !inFill) {
+      if ((beat === 0 || beat === 2) && sub === 0) kick(when, .82 * vol);
+      if ((beat === 1 || beat === 3) && sub === 0) snare(when, .7 * vol);
+      if (sub === 0 || sub === 2) hat(when, (sub === 0 ? .45 : .3) * vol);
+    }
+    if (bassOn) {
+      const note = beat === 0 ? b : beat === 1 ? fifth : beat === 2 ? (b + 9 <= 47 ? b + 9 : fifth) : walk;
+      if (sub === 0) bass(note, when, slotDur * 1.8, .68 * vol);
+      else if (sub === 2) bass(note, when, slotDur * .9, .46 * vol);
+    }
     return;
   }
   if (style === "country" || style === "boomchicka") {
-    if ((beat === 0 || beat === 2) && sub === 0) { kick(when, .75 * vol); bass(beat === 0 ? b : fifth, when, slotDur * spb * .9, .75 * vol); }
-    if ((beat === 1 || beat === 3) && sub === 0) snare(when, .5 * vol);
-    if (sub === 0) hat(when, .35 * vol);
+    if (drums && !inFill) {
+      if ((beat === 0 || beat === 2) && sub === 0) kick(when, .78 * vol);
+      if ((beat === 1 || beat === 3) && sub === 0) snare(when, .54 * vol);
+      if (is8th) hat(when, (sub === 0 ? .36 : .22) * vol);
+    }
+    if (bassOn && (beat === 0 || beat === 2) && sub === 0) {
+      bass(beat === 0 ? b : (nextRoot != null && nextRoot !== rootMidi ? walk : fifth), when, slotDur * spb * 1.4, .78 * vol);
+    }
     return;
   }
   if (style === "reggae" || style === "ska") {
-    if (beat === 2 && sub === 0) { kick(when, .85 * vol); snare(when, .45 * vol); }
-    else if (beat === 0 && sub === 0) kick(when, .45 * vol);
-    if (is8th) hat(when, (sub === 0 ? .35 : .25) * vol);
-    if ((beat === 0 || beat === 2) && sub === 0) bass(b, when, slotDur * spb * 1.2, .75 * vol);
+    if (drums && !inFill) {
+      if (beat === 2 && sub === 0) { kick(when, .88 * vol); snare(when, .48 * vol); }
+      else if (beat === 0 && sub === 0) kick(when, .45 * vol);
+      if (is8th) hat(when, (sub === 0 ? .36 : .26) * vol, style === "ska" && sub !== 0);
+    }
+    if (bassOn) {
+      if ((beat === 0 || beat === 2) && sub === 0) bass(b, when, slotDur * spb * 1.2, .78 * vol);
+      else if (beat === 3 && is8th && sub !== 0) bass(walk, when, slotDur * .9, .58 * vol);
+    }
     return;
   }
   if (style === "funk1" || style === "funk2" || style === "funk3") {
-    if (((beat === 0 || beat === 2) && sub === 0) || (spb === 4 && beat === 1 && sub === 3)) kick(when, .8 * vol);
-    if ((beat === 1 || beat === 3) && sub === 0) snare(when, .7 * vol);
-    hat(when, (sub === 0 ? .42 : .24) * vol, beat === 3 && sub === spb - 1);
-    if ((beat === 0 || beat === 2) && sub === 0) bass(b, when, slotDur * 1.3, .7 * vol);
-    else if (spb === 4 && beat === 1 && sub === 2) bass(b + 12, when, slotDur * .9, .55 * vol);
+    if (drums && !inFill) {
+      if (((beat === 0 || beat === 2) && sub === 0) || (spb === 4 && beat === 1 && sub === 3)) kick(when, .82 * vol);
+      if ((beat === 1 || beat === 3) && sub === 0) snare(when, .72 * vol);
+      hat(when, (sub === 0 ? .42 : .24) * vol, beat === 3 && sub === spb - 1);
+    }
+    if (bassOn) {
+      if ((beat === 0 || beat === 2) && sub === 0) bass(b, when, slotDur * 1.3, .74 * vol);
+      else if (spb === 4 && beat === 1 && sub === 2) bass(b + 12, when, slotDur * .9, .58 * vol);
+      else if (beat === 3 && sub === (spb >= 2 ? spb - 1 : 0)) bass(walk, when, slotDur * 1.1, .6 * vol);
+    }
     return;
   }
   if (style === "balada") {
-    if ((beat === 0 || beat === 2) && sub === 0) kick(when, .65 * vol);
-    if ((beat === 1 || beat === 3) && sub === 0) snare(when, .42 * vol);
-    if (is8th) hat(when, .28 * vol);
-    if (beat === 0 && sub === 0) bass(b, when, slotDur * spb * 1.9, .65 * vol);
-    else if (beat === 2 && sub === 0) bass(b, when, slotDur * spb * 1.8, .55 * vol);
+    if (drums && !inFill) {
+      if ((beat === 0 || beat === 2) && sub === 0) kick(when, .68 * vol);
+      if ((beat === 1 || beat === 3) && sub === 0) snare(when, .44 * vol);
+      if (is8th) hat(when, .28 * vol, beat === 3 && sub > 0);
+    }
+    if (bassOn) {
+      if (beat === 0 && sub === 0) bass(b, when, slotDur * spb * 1.9, .68 * vol);
+      else if (beat === 2 && sub === 0) bass(fifth, when, slotDur * spb * 1.4, .58 * vol);
+      else if (beat === 3 && sub === 0 && nextRoot != null && nextRoot !== rootMidi) bass(walk, when, slotDur * spb * .95, .56 * vol);
+    }
     return;
   }
   if (style === "rock8" || style === "rapido") {
-    if ((beat === 0 && sub === 0) || (beat === 2 && (sub === 0 || (style === "rock8" && spb === 2 && sub === 1)))) kick(when, .85 * vol);
-    if ((beat === 1 || beat === 3) && sub === 0) snare(when, .75 * vol);
-    if (is8th) hat(when, .42 * vol);
-    if (is8th) bass(b, when, slotDur * (spb === 2 ? .9 : 1.7), (sub === 0 ? .68 : .52) * vol);
+    if (drums && !inFill) {
+      if ((beat === 0 && sub === 0) || (beat === 2 && (sub === 0 || (style === "rock8" && spb === 2 && sub === 1)))) kick(when, .86 * vol);
+      if ((beat === 1 || beat === 3) && sub === 0) snare(when, .76 * vol);
+      if (is8th) hat(when, .42 * vol, beat === 3 && sub > 0);
+    }
+    if (bassOn && is8th) {
+      const note = beat === 3 && sub > 0 ? walk : (beat === 2 && sub === 0 && style === "rock8" ? b : b);
+      bass(note, when, slotDur * (spb === 2 ? .92 : 1.7), (sub === 0 ? .7 : .54) * vol);
+    }
     return;
   }
   // pop / negras / predeterminado
-  if ((beat === 0 || beat === 2) && sub === 0) kick(when, .75 * vol);
-  if ((beat === 1 || beat === 3) && sub === 0) snare(when, .62 * vol);
-  if (is8th) hat(when, .34 * vol);
-  if ((beat === 0 || beat === 2) && sub === 0) bass(b, when, slotDur * spb * 1.6, .65 * vol);
+  if (drums && !inFill) {
+    if ((beat === 0 || beat === 2) && sub === 0) kick(when, .76 * vol);
+    if ((beat === 1 || beat === 3) && sub === 0) snare(when, .64 * vol);
+    if (is8th) hat(when, .34 * vol);
+  }
+  if (bassOn) {
+    if (beat === 0 && sub === 0) bass(b, when, slotDur * spb * 1.6, .68 * vol);
+    else if (beat === 2 && sub === 0) bass(fifth, when, slotDur * spb * 1.2, .6 * vol);
+    else if (beat === 3 && sub === 0) bass(walk, when, slotDur * spb * .95, .56 * vol);
+  }
 }
 
 /* ---- Pantalla encendida mientras practicas ---- */

@@ -3,7 +3,7 @@
 //
 // Formato de una tab en Riff:
 //   afin: notas MIDI de cada cuerda, de la más aguda (renglón de arriba) a la más grave
-//   compases: [{ s: tick de inicio, n, d: compás, sec?: nombre de sección, bpm? }]
+//   compases: [{ s: tick de inicio, len?: duración en ticks, n, d: compás, sec?: nombre de sección, bpm? }]
 //   ev: [{ c: compás, t: tick, d: duración, n: [[cuerda (0 = la más aguda), traste, midi, marcas], …] }]
 // Marcas: h = sigue ligado (hammer/pull), H = llega ligada (no se ataca), / = slide, S = llega con slide,
 //         b = bend, x = nota muerta, m = palm mute, ~ = vibrato, * = armónico, g = nota de adorno.
@@ -129,11 +129,11 @@ export function parseTextTab(text, { titulo = "", artista = "" } = {}) {
   const strings = +Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
   const use = good.filter(b => b.lines.length === strings);
   const firstLabels = use[0].lines.map(l => l.label);
-  const afin = labelsToTuning(firstLabels, meta.afin);
+  const isGenericStd = firstLabels.length === 6 && firstLabels.join("").toLowerCase() === "ebgdae";
+  const afin = meta.afin && meta.afin.length === strings && (isGenericStd || firstLabels.some(l => !l)) ? meta.afin.slice() : labelsToTuning(firstLabels, meta.afin);
 
-  const cols = [];       // eventos en columnas globales
-  const barCols = [];    // columnas donde empieza un compás
-  const secAt = [];      // [columna, nombre]
+  const cols = [];       // eventos en columnas globales (sin contar '|' ni el '-' visual inicial)
+  const barDefs = [];    // [{ start, w, sec }]
   let base = 0;
   for (const b of use) {
     const rows = b.lines.map(l => l.text.slice(l.start));
@@ -147,44 +147,56 @@ export function parseTextTab(text, { titulo = "", artista = "" } = {}) {
       for (const rt of rhTokens) { const d = Math.abs(rt.p - absCol); if (d < bd) { bd = d; best = rt.d; } }
       return best;
     };
-    if (b.sec) secAt.push([base, b.sec]);
-    barCols.push(base);
-    const notes = [];
-    rows.forEach((r, s) => {
-      const sStart = b.lines[s].start;
-      for (let p = 0; p < r.length; p++) {
-        const ch = r[p];
-        if (/\d/.test(ch) && !/\d/.test(r[p - 1] || "")) {
-          let q = p + 1; while (q < r.length && /\d/.test(r[q]) && q - p < 2) q++;
-          let num = r.slice(p, q);
-          if (num.length === 2 && +num > 24) { num = num[0]; q = p + 1; }
-          const before = r[p - 1] || "", after = r[q] || "";
-          let fl = "";
-          if (/[hp]/i.test(before)) fl += "H"; if (/[\/\\s]/.test(before)) fl += "S";
-          if (/[hp]/i.test(after)) fl += "h"; if (/[\/\\]/.test(after)) fl += "/";
-          if (/b/.test(after)) fl += "b"; if (/~/.test(after)) fl += "~";
-          if (before === "<" || before === "*") fl += "*";
-          if (before === "(" && after === ")") fl += "g";
-          if (inPm(sStart + p)) fl += "m";
-          notes.push({ p, e: q - 1, s, f: +num, fl, dur: durAt(sStart + p) });
-          p = q - 1;
-        } else if ((ch === "x" || ch === "X") && /[-|:]/.test(r[p - 1] || "-") && /[-|:]/.test(r[p + 1] || "-")) {
-          notes.push({ p, e: p, s, f: 0, fl: "x", dur: durAt(sStart + p) });
-        }
-      }
-    });
     // barras de compás: columnas donde la mayoría de los renglones tienen "|"
+    const splits = [-1];
     for (let p = 1; p < W; p++) {
       const bars = rows.filter(r => r[p] === "|").length;
-      if (bars >= Math.ceil(rows.length / 2) && rows.some(r => r[p - 1] !== "|" && r[p - 1] !== ":") && p < W - 2) barCols.push(base + p);
+      if (bars >= Math.ceil(rows.length / 2) && rows.some(r => r[p - 1] !== "|" && r[p - 1] !== ":")) splits.push(p);
     }
-    notes.sort((a, b) => a.p - b.p || a.s - b.s);
-    let ev = null;
-    for (const n of notes) {
-      if (ev && n.p <= ev.e && !ev.n.some(x => x.s === n.s)) { ev.n.push(n); ev.e = Math.max(ev.e, n.e); if (!ev.dur && n.dur) ev.dur = n.dur; }
-      else { ev = { p: base + n.p, e: n.e, n: [n], dur: n.dur || null }; ev.e = n.e; ev.p0 = n.p; cols.push(ev); }
+    if (splits[splits.length - 1] < W - 1) splits.push(W);
+    let secUsed = false;
+    for (let m = 0; m + 1 < splits.length; m++) {
+      let a = splits[m] + 1, z = splits[m + 1];
+      while (a < z && rows.every(r => !r[a] || r[a] === "|" || r[a] === ":")) a++;
+      while (z > a && rows.every(r => !r[z - 1] || r[z - 1] === "|" || r[z - 1] === ":" || r[z - 1] === " ")) z--;
+      if (z - a < 2) continue;
+      // En tabs ASCII casi siempre hay un '-' de margen visual justo después de '|'; quitarlo alinea el tiempo 1 con el inicio del compás
+      if (z - a > 4 && rows.every(r => (r[a] || "-") === "-")) a++;
+      const barW = z - a, barStart = base;
+      barDefs.push({ start: barStart, w: barW, sec: !secUsed ? b.sec : null });
+      secUsed = true;
+      const notes = [];
+      rows.forEach((r, s) => {
+        const sStart = b.lines[s].start;
+        for (let p = a; p < Math.min(z, r.length); p++) {
+          const ch = r[p];
+          if (/\d/.test(ch) && (p === a || !/\d/.test(r[p - 1] || ""))) {
+            let q = p + 1; while (q < Math.min(z, r.length) && /\d/.test(r[q]) && q - p < 2) q++;
+            let num = r.slice(p, q);
+            if (num.length === 2 && +num > 24) { num = num[0]; q = p + 1; }
+            const before = r[p - 1] || "", after = r[q] || "";
+            let fl = "";
+            if (/[hp]/i.test(before)) fl += "H"; if (/[\/\\s]/.test(before)) fl += "S";
+            if (/[hp]/i.test(after)) fl += "h"; if (/[\/\\]/.test(after)) fl += "/";
+            if (/b/.test(after)) fl += "b"; if (/~/.test(after)) fl += "~";
+            if (before === "<" || before === "*") fl += "*";
+            if (before === "(" && after === ")") fl += "g";
+            if (inPm(sStart + p)) fl += "m";
+            notes.push({ p: p - a, e: q - 1 - a, s, f: +num, fl, dur: durAt(sStart + p) });
+            p = q - 1;
+          } else if ((ch === "x" || ch === "X") && /[-|:]/.test(r[p - 1] || "-") && /[-|:]/.test(r[p + 1] || "-")) {
+            notes.push({ p: p - a, e: p - a, s, f: 0, fl: "x", dur: durAt(sStart + p) });
+          }
+        }
+      });
+      notes.sort((u, v) => u.p - v.p || u.s - v.s);
+      let ev = null;
+      for (const n of notes) {
+        if (ev && n.p <= ev.e && !ev.n.some(x => x.s === n.s)) { ev.n.push(n); ev.e = Math.max(ev.e, n.e); if (!ev.dur && n.dur) ev.dur = n.dur; }
+        else { ev = { p: barStart + n.p, e: n.e, n: [n], dur: n.dur || null }; ev.p0 = n.p; cols.push(ev); }
+      }
+      base += barW;
     }
-    base += W + 4;
   }
   if (!cols.length) return { error: "Encontré los renglones de la tab pero ningún número de traste." };
 
@@ -192,10 +204,9 @@ export function parseTextTab(text, { titulo = "", artista = "" } = {}) {
   const gaps = []; for (let i = 1; i < cols.length; i++) { const g = cols[i].p - cols[i - 1].p; if (g > 0 && g < 12) gaps.push(g); }
   gaps.sort((a, b) => a - b);
   const unit = gaps.length ? gaps[gaps.length >> 1] : 2, tpc = (Q / 2) / unit;
-  const bars = [...new Set(barCols)].sort((a, b) => a - b);
-  const compases = []; const barOf = col => { let k = 0; while (k + 1 < bars.length && bars[k + 1] <= col) k++; return k; };
-  bars.forEach((c, k) => compases.push({ s: Math.round(c * tpc), n: 4, d: 4 }));
-  secAt.forEach(([c, name]) => { const k = barOf(c); if (compases[k] && !compases[k].sec) compases[k].sec = name; });
+  const bars = barDefs.map(d => d.start);
+  const compases = barDefs.map(d => ({ s: Math.round(d.start * tpc), len: Math.max(Q, Math.round(d.w * tpc)), n: 4, d: 4, ...(d.sec ? { sec: d.sec } : {}) }));
+  const barOf = col => { let k = 0; while (k + 1 < bars.length && bars[k + 1] <= col) k++; return k; };
   const hasExplicit = cols.some(e => e.dur != null);
   let runT = Math.round(cols[0].p * tpc);
   const ev = cols.map((e, i) => {
@@ -203,7 +214,7 @@ export function parseTextTab(text, { titulo = "", artista = "" } = {}) {
     const d = e.dur ?? (nx ? Math.max(Q / 8, Math.min(Q * 4, (nx.p - e.p) * tpc)) : Q);
     const t = hasExplicit ? runT : Math.round(e.p * tpc);
     if (hasExplicit) runT += d;
-    return { c: barOf(e.p), t, d: Math.round(d), n: e.n.map(x => [x.s, x.f, afin[x.s] + x.f, x.fl]) };
+    return { c: barOf(e.p), t, d: Math.round(d), n: e.n.map(x => [x.s, x.f, afin[x.s] + (meta.capo || 0) + x.f, x.fl]) };
   });
   if (hasExplicit) {
     // Recalcula el inicio (s) de cada compás con base en las duraciones reales

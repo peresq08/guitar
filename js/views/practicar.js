@@ -56,6 +56,10 @@ export function refresh() { refreshCambios(); }
 const SUBNAME = { cambios: "Cambios", secuencia: "Secuencias", rasgueo: "Rasgueo", tabs: "Tabs", mastil: "Mástil", oido: "Oído", metro: "Metrónomo", jam: "Jam" };
 export function recLabel() {
   const p = root && $("#p-" + tab, root); if (!p) return "Práctica";
+  if (tab === "secuencia") {
+    const t = $("#sqTitle", p)?.textContent?.trim();
+    return "Secuencias" + (t ? " · " + t : "");
+  }
   const sels = [...p.querySelectorAll(".deck-top select, .screen select")].filter(s => s.offsetParent !== null && s.selectedOptions[0]).slice(0, 2).map(s => s.selectedOptions[0].textContent.trim());
   const what = tab === "cambios" ? sels.join(" ↔ ") : tab === "metro" ? `${$("#mBpm", p)?.textContent || ""} BPM` : sels.join(" · ");
   return SUBNAME[tab] + (what ? " · " + what : "");

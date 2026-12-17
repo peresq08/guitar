@@ -2,6 +2,7 @@
 // Todo el material está escrito en tablatura de texto para Riff y se convierte con parseTextTab.
 import { tabs } from "../store.js";
 import { parseTextTab } from "./texto.js";
+import { buildTabBacking } from "./banda.js";
 
 export const TAB_STYLES = {
   todas: "Todos los estilos",
@@ -852,7 +853,7 @@ function compile(list, extra) {
   return list.map(x => {
     const r = parseTextTab(x.texto, { titulo: x.titulo, artista: x.artista });
     if (!r.tab) return null;
-    return Object.assign(r.tab, {
+    const tab = Object.assign(r.tab, {
       id: x.id,
       ejercicio: !!extra.ejercicio,
       integrada: true,
@@ -862,6 +863,8 @@ function compile(list, extra) {
       tone: x.tone || "acustica",
       tempo: x.tempo || r.tab.tempo || 80,
     });
+    tab.acomp = buildTabBacking(tab);
+    return tab;
   }).filter(Boolean);
 }
 
