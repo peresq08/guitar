@@ -3,6 +3,7 @@ import { CHORDS, GROUPS, diagram, fretboard, NOTES, NOTES_ES, STD, STRING_NAMES,
 import * as A from "../audio.js";
 import { openChordEditor } from "../ui/chordeditor.js";
 import { openChordScan } from "../ui/chordscan.js";
+import { openMastery } from "../ui/mastery.js";
 import { GROUP as OWN } from "../customchords.js";
 
 let root, group = "Mayores", sel = "C", scaleKey = 9, scaleType = "pm", scaleMode = "notes", search = "";
@@ -54,10 +55,13 @@ function render() {
   </div>
   </div>
   <div class="panel">
-    <div class="row between"><div class="label">Escalas en el diapasón (haz clic en cualquier nota para escucharla)</div>
-      <div class="seg" role="radiogroup" aria-label="Etiquetas del diapasón" style="flex:0 0 auto">
-        <button role="radio" data-smode="notes" aria-checked="${scaleMode === "notes"}">Notas</button>
-        <button role="radio" data-smode="intervals" aria-checked="${scaleMode === "intervals"}">Intervalos</button>
+    <div class="row between" style="gap:8px"><div class="label">Escalas en el diapasón (haz clic en cualquier nota para escucharla)</div>
+      <div class="row" style="gap:6px">
+        <button class="btn small" id="aMastery" title="Abrir Sistema CAGED, Tríadas Hendrix y Círculo de Quintas">🎸 CAGED & Quintas</button>
+        <div class="seg" role="radiogroup" aria-label="Etiquetas del diapasón" style="flex:0 0 auto">
+          <button role="radio" data-smode="notes" aria-checked="${scaleMode === "notes"}">Notas</button>
+          <button role="radio" data-smode="intervals" aria-checked="${scaleMode === "intervals"}">Intervalos</button>
+        </div>
       </div>
     </div>
     <div class="grid2">
@@ -101,6 +105,7 @@ function render() {
   $("#aPair", root).onclick = () => goTo("practicar", { tab: "cambios", pair: [sel, partner(sel)] });
   $("#sKey", root).onchange = e => { scaleKey = +e.target.value; render(); };
   $("#sType", root).onchange = e => { scaleType = e.target.value; render(); };
+  $("#aMastery", root).onclick = () => openMastery("caged");
   root.querySelectorAll("[data-smode]").forEach(b => b.onclick = () => { scaleMode = b.dataset.smode; render(); });
   // Diapasón tocable al clic
   $("#aScaleFret", root).onclick = e => {

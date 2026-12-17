@@ -1122,3 +1122,42 @@ select optgroup{font-weight:700;color:var(--muted)}
 
 /* Trazo de estabilidad del afinador */
 .tuner-trace{width:100%;max-width:420px;height:54px;border-radius:10px;border:1px solid var(--line);background:rgba(0,0,0,.22);display:block;margin:2px auto}
+
+/* =====================================================================
+   v7.0 · Academia Maestra (CAGED/Hendrix, Círculo de Quintas, Bends)
+   ===================================================================== */
+.ms-tabs{margin-bottom:4px}
+.caged-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.caged-bar select{min-height:38px;padding:6px 10px}
+.caged-legend{display:flex;flex-wrap:wrap;gap:12px;font-size:.8rem;color:var(--muted)}
+.caged-legend span{display:inline-flex;align-items:center;gap:5px}
+.caged-legend i{width:10px;height:10px;border-radius:50%;display:inline-block}
+.caged-neck{width:100%;height:auto;display:block}
+.triad-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+@media (max-width:680px){ .triad-grid{grid-template-columns:1fr} }
+.triad-card{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-radius:11px;border:1px solid var(--line);background:var(--panel2);text-align:left;cursor:pointer;transition:border-color .14s,background .14s}
+.triad-card:hover{border-color:var(--accent);background:var(--soft)}
+.triad-card b{font-size:.9rem}
+.triad-card small{color:var(--accent);font-size:.76rem;font-weight:700}
+
+.cof-layout{display:grid;grid-template-columns:265px minmax(0,1fr);gap:16px;align-items:start}
+@media (max-width:740px){ .cof-layout{grid-template-columns:1fr} }
+.cof-left{display:flex;justify-content:center}
+.cof-svg{width:260px;max-width:100%;height:auto;display:block}
+.cof-slice{cursor:pointer}
+.cof-slice:hover path{filter:brightness(1.16)}
+.cof-chords{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:6px}
+.cof-chord{display:flex;flex-direction:column;align-items:center;gap:1px;padding:7px 6px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);cursor:pointer;transition:border-color .12s,background .12s}
+.cof-chord:hover{border-color:var(--accent);background:var(--soft)}
+.cof-chord small{font-family:var(--mono);font-size:.72rem;color:var(--accent);font-weight:700}
+.cof-chord b{font-family:var(--display);font-size:1.25rem;line-height:1.05}
+.cof-chord span{font-size:.68rem;color:var(--muted);text-align:center}
+.cof-progs{display:flex;flex-direction:column;gap:6px}
+.cof-prog{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--panel2)}
+.cof-prog > div:first-child{display:flex;flex-direction:column;gap:2px}
+.cof-prog b{font-size:.9rem}
+
+.bend-readout{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--panel2)}
+.bend-readout > div{display:flex;flex-direction:column;gap:2px}
+.bend-readout b{font-size:1.1rem}
+.bend-cv{width:100%;height:150px;border-radius:12px;border:1px solid var(--line);background:#0c1117;display:block}

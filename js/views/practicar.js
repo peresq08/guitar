@@ -8,6 +8,7 @@ import { mountTabs, showTab, stopTabs } from "./tabs.js";
 import { mountMastil, stopMastil } from "./mastil.js";
 import { mountOido, stopOido } from "./oido.js";
 import { openSlowdowner } from "../ui/slowdowner.js";
+import { openMastery } from "../ui/mastery.js";
 
 let root, tab = "cambios";
 const sub = {};
@@ -51,6 +52,7 @@ export function onShow(opts = {}) {
   if (opts.seq) showSecuencia(opts.seq);
   if (opts.pattern) showRasgueo(opts.pattern);
   if (opts.tabId) showTab(opts.tabId, opts);
+  if (opts.jamProg && Array.isArray(opts.jamProg) && opts.jamProg.length >= 2) loadExternalJamProg(opts.jamProg, opts.jamTitle);
 }
 export function refresh() { refreshCambios(); }
 // Qué estás practicando, para nombrar las grabaciones
@@ -169,6 +171,9 @@ const STYLES = [
   { id: "country", name: "Country en Sol", key: 7, bpm: 110, prog: ["G", "G", "C", "D"], drums: "rock", bassPat: "half", scale: "pM", tone: "acustica", keys: false, note: "Pentatónica mayor de Sol, la base de los solos de country." },
   { id: "esp", name: "Rock en español en La menor", key: 9, bpm: 112, prog: ["Am", "F", "C", "G"], drums: "rock", bassPat: "eighths", scale: "pm", tone: "limpia", keys: false },
   { id: "balmenor", name: "Balada en La menor", key: 9, bpm: 72, prog: ["Am", "G", "F (mini)", "E"], drums: "ballad", bassPat: "half", scale: "menor", tone: "chorus", keys: true, note: "Escala menor natural de La; sobre el E, el Sol# del acorde le da tensión." },
+  { id: "littlewing", name: "Soul-Rock (Estilo Little Wing)", key: 4, bpm: 72, prog: ["Em", "G", "Am", "Em", "Bm", "Am", "C", "G", "F (mini)", "C", "D"], drums: "ballad", bassPat: "half", scale: "pm", tone: "chorus", keys: true, note: "Progresión estilo Hendrix: usa dobles cuerdas y tríadas sobre cada cambio de acorde." },
+  { id: "watchtower", name: "Épico Menor (Estilo Watchtower)", key: 9, bpm: 114, prog: ["Am", "G", "F (mini)", "G"], drums: "rock", bassPat: "eighths", scale: "menor", tone: "crunch", keys: false, note: "Cadencia épica en La menor: mezcla pentatónica menor con notas de la escala menor natural." },
+  { id: "voodoo", name: "Blues-Rock Mixolidio (Estilo Hendrix)", key: 4, bpm: 98, prog: ["E7", "E7", "G", "A"], drums: "rock", bassPat: "eighths", scale: "mixolidia", tone: "crunch", keys: false, note: "Combina blues en Mi con la 3ª mayor (Sol#) de la escala Mixolidia para el sonido clásico de Hendrix." },
 ];
 const DRUMS = {
   rock:    { k: "x.......x.x.....", s: "....x.......x...", h: "x.x.x.x.x.x.x.x." },
@@ -190,7 +195,7 @@ function boxRange(s, n) {
   if (a < 0) { a += 12; b += 12; }
   return { from: Math.max(0, a - (a > 0 ? 1 : 0)), to: Math.max(b, a + 4) };
 }
-const J = { st: { ...STYLES[0] }, bpm: 100, run: false, step: 0, bar: 0, next: 0, timer: null, drums: true, bass: true, gtr: true, keys: false, callResp: false, startedAt: 0, scale: "pm", box: 0, idx: -1, listen: false, heard: null, intMode: "notes", lickIdx: 0, stats: { tone: 0, scale: 0, out: 0 } };
+const J = { st: { ...STYLES[0] }, bpm: 100, run: false, step: 0, bar: 0, next: 0, timer: null, drums: true, bass: true, gtr: true, keys: false, callResp: false, arpOnly: false, startedAt: 0, scale: "pm", box: 0, idx: -1, listen: false, heard: null, intMode: "notes", lickIdx: 0, stats: { tone: 0, scale: 0, out: 0 } };
 let jel;
 function rootPc(ch) { const m = ch.match(/^([A-G])(#|b)?/); if (!m) return 4; let pc = NOTES.indexOf(m[1]); if (m[2] === "#") pc++; if (m[2] === "b") pc--; return (pc + 12) % 12; }
 function chordPcs(ch) {
@@ -261,9 +266,12 @@ function mountJam(el) {
   <div class="cols" style="--cols:minmax(0,1fr) minmax(0,1.4fr)">
   <div class="col">
   <div class="panel screen">
-    <div class="row between" style="align-items:flex-start">
+    <div class="row between" style="align-items:flex-start;gap:8px">
       <div><div class="label">Pista de acompañamiento</div><h2>Improvisa sobre una banda virtual</h2></div>
-      <button class="btn small ghost" id="jSlowBtn" title="Tocar sobre tu propio MP3/WAV con velocidad lenta y loop A–B">Audio A–B</button>
+      <div class="row" style="gap:6px;flex-wrap:nowrap">
+        <button class="btn small" id="jMasteryBtn" title="CAGED estilo Hendrix, Círculo de Quintas y Laboratorio de Bends">🎸 Academia</button>
+        <button class="btn small ghost" id="jSlowBtn" title="Tocar sobre tu propio MP3/WAV con velocidad lenta y loop A–B">Audio A–B</button>
+      </div>
     </div>
     <select id="jStyle" aria-label="Estilo">${STYLES.map(s => `<option value="${s.id}">${s.name}</option>`).join("")}</select>
     <select id="jSong" aria-label="Improvisar sobre una canción de tu repertorio"></select>
@@ -304,6 +312,7 @@ function mountJam(el) {
       <button class="btn small" id="jLickBtn" title="Escucha una idea de frase en esta escala">💡 Idea de solo</button>
       <label class="chip-toggle" title="Usa audífonos: así el micrófono solo te escucha a ti"><input type="checkbox" id="jListen"> Escuchar lo que toco</label>
       <label class="chip-toggle" title="La app toca una frase corta y te deja el siguiente compás libre para responder"><input type="checkbox" id="jCallResp"> Escucha y repite</label>
+      <label class="chip-toggle" title="Muestra solo las notas del acorde que suena en cada compás (tocar los cambios)"><input type="checkbox" id="jArpOnly"> Solo arpegio del acorde</label>
       <span class="jnext" id="jNext"></span>
     </div>
     <div class="jam-cr-banner" id="jCrBanner" hidden></div>
@@ -314,6 +323,7 @@ function mountJam(el) {
   </div>
   </div>`;
   fillJamSongs();
+  $("#jMasteryBtn", el).onclick = () => openMastery("caged");
   $("#jSlowBtn", el).onclick = () => openSlowdowner();
   $("#jStyle", el).onchange = e => {
     J.st = { ...STYLES.find(s => s.id === e.target.value) };
@@ -382,6 +392,7 @@ function mountJam(el) {
   $("#jGt", el).onchange = e => J.gtr = e.target.checked;
   $("#jKeys", el).onchange = e => J.keys = e.target.checked;
   $("#jCallResp", el).onchange = e => { J.callResp = e.target.checked; if (!J.callResp && $("#jCrBanner", el)) $("#jCrBanner", el).hidden = true; };
+  $("#jArpOnly", el).onchange = e => { J.arpOnly = e.target.checked; renderJam(J.run ? J.idx : -1); };
   $("#jStart", el).onclick = toggleJam;
   $("#jBox", el).onchange = e => { J.box = +e.target.value; renderJam(J.run ? J.idx : -1); };
   $("#jListen", el).onchange = async e => { J.listen = e.target.checked; data.ajustes.jamListen = J.listen; save(); if (J.run) J.listen ? await startJamListen() : stopJamListen(); paintHeard(); };
@@ -427,7 +438,11 @@ function renderJam(curIdx = -1, crTurn = null) {
   $("#jKey", jel).textContent = "Tono: " + NOTES[s.key] + (s.key === 4 ? " (Mi)" : s.key === 9 ? " (La)" : "");
   J.idx = curIdx;
   const hl = curIdx >= 0 ? chordPcs(s.prog[curIdx]) : null, rg = boxRange(s, J.box);
-  $("#jFret", jel).innerHTML = fretboard({ root: s.key, intervals: sc.iv, from: rg.from, to: rg.to, highlight: hl, played: J.heard?.midi ?? null, playedCls: J.heard?.cls || "", mode: J.intMode });
+  const arpCh = s.prog[Math.max(0, curIdx)] || s.prog[0];
+  const arpRoot = rootPc(arpCh);
+  const arpIv = [...chordPcs(arpCh)].map(p => (p - arpRoot + 12) % 12).sort((a, b) => a - b);
+  const useArp = J.arpOnly && arpIv.length >= 2;
+  $("#jFret", jel).innerHTML = fretboard({ root: useArp ? arpRoot : s.key, intervals: useArp ? arpIv : sc.iv, from: rg.from, to: rg.to, highlight: useArp ? null : hl, played: J.heard?.midi ?? null, playedCls: J.heard?.cls || "", mode: J.intMode });
   const nx = curIdx >= 0 ? s.prog[(curIdx + 1) % s.prog.length] : null;
   $("#jNext", jel).textContent = curIdx >= 0 ? `Suena ${s.prog[curIdx]} · sigue ${nx}` : "";
   const cr = $("#jCrBanner", jel);
@@ -528,5 +543,29 @@ function stopJam() {
   if (J.listen && n >= 10) toast(`${n} notas: ${Math.round((st.tone + st.scale) / n * 100)}% en la escala y ${Math.round(st.tone / n * 100)}% en notas del acorde`);
   const min = (performance.now() - J.startedAt) / 60000;
   if (min >= 1) { data.jams = data.jams || []; data.jams.push({ t: new Date().toISOString(), min: Math.round(min * 10) / 10, estilo: J.st.id, ...(J.listen && n >= 20 ? { pct: Math.round((st.tone + st.scale) / n * 100) } : {}) }); save(); toast(`Jam de ${Math.round(min)} min registrado`); }
+}
+function loadExternalJamProg(chords, title = "") {
+  if (!jel || !chords?.length) return;
+  const { key, scale } = detectSongKey(chords.map(c => ({ c })));
+  J.st = {
+    id: "harmony",
+    name: title || chords.join(" – "),
+    key,
+    bpm: 92,
+    prog: chords.slice(0, 16),
+    drums: "rock",
+    bassPat: "eighths",
+    scale,
+    swing: false,
+    tone: "chorus",
+    keys: true,
+    note: `${title ? title + " · " : ""}Progresión cargada desde el Círculo de Quintas (${chords.join(" – ")}).`,
+  };
+  J.bpm = J.st.bpm; J.keys = true;
+  if ($("#jKeys", jel)) $("#jKeys", jel).checked = true;
+  if ($("#jCustom", jel)) $("#jCustom", jel).value = chords.join(" ");
+  if ($("#jSong", jel)) $("#jSong", jel).value = "";
+  renderJam();
+  toast(`Listo en Jam: ${chords.join(" – ")}`);
 }
 export function onHide() { stopTabs(); stopMastil(); stopOido(); /* el resto del audio sigue sonando si cambias de pestaña a propósito */ }

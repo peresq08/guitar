@@ -1,6 +1,7 @@
 import { data, save, logSession, bestFor, toast, esc, $, setRoutineRunning, dayKey, minutesOn } from "../store.js";
 import { currentLevel, levelProgress, nextGoal, buildRoutine, LEVELS, EXTRA_GOALS, dueReviews, markReviewed } from "../plan.js";
 import { guitaristProfile, dailyCoachAction } from "../coach.js";
+import { openMastery } from "../ui/mastery.js";
 import { tabForSong } from "../tabs/biblioteca.js";
 import { diagram } from "../chords.js";
 import { chime, ctx, keepAwake } from "../audio.js";
@@ -122,6 +123,7 @@ function render() {
     </div>
     <div class="row" style="gap:8px">
       <button class="btn small primary" id="hCoachGo">${esc(coach.cta)}</button>
+      <button class="btn small" id="hMastery" title="CAGED estilo Hendrix, Círculo de Quintas y Laboratorio de Bends">🎸 Academia Maestra</button>
       <button class="btn small" id="hWarmup" title="Ejercicio rápido de digitación para soltar los dedos">⚡ Calentamiento 2 min</button>
     </div>
   </div>
@@ -177,6 +179,7 @@ function bind() {
   $("#hTune", root).onclick = () => goTo("afinador");
   const coach = dailyCoachAction();
   $("#hCoachGo", root)?.addEventListener("click", () => goTo(coach.view, coach.opts || {}));
+  $("#hMastery", root)?.addEventListener("click", () => openMastery("caged"));
   $("#hWarmup", root)?.addEventListener("click", () => goTo("practicar", { tab: "tabs", tabId: "ej-cromatico", tabMode: "tempo" }));
   const b = R.blocks[R.i];
   $("#hTab", root)?.addEventListener("click", () => { const tb = tabForSong(b.song.titulo); if (tb) goTo("practicar", { tab: "tabs", tabId: tb.id }); });

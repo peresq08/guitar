@@ -1,9 +1,9 @@
 // Funciona sin conexión: guarda la app y las fuentes en caché.
-const VERSION = "riff-v6.0.0";
+const VERSION = "riff-v7.0.0";
 const FILES = [
   "./", "index.html", "css/app.css", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
   "js/main.js", "js/detect.js", "js/store.js", "js/audio.js", "js/soundfont.js", "js/desktop.js", "js/chords.js", "js/plan.js", "js/coach.js",
-  "js/views/hoy.js", "js/views/practicar.js", "js/views/cambios.js", "js/ui/highway.js", "js/ui/calib.js", "js/ui/chordscan.js", "js/ui/quickjump.js", "js/ui/slowdowner.js", "js/ui/pedalboard.js", "js/views/secuencias.js", "js/views/rasgueo.js", "js/views/oido.js", "js/views/afinador.js", "js/views/acordes.js", "js/views/progreso.js",
+  "js/views/hoy.js", "js/views/practicar.js", "js/views/cambios.js", "js/ui/highway.js", "js/ui/calib.js", "js/ui/chordscan.js", "js/ui/quickjump.js", "js/ui/slowdowner.js", "js/ui/pedalboard.js", "js/ui/mastery.js", "js/views/secuencias.js", "js/views/rasgueo.js", "js/views/oido.js", "js/views/afinador.js", "js/views/acordes.js", "js/views/progreso.js",
   "js/views/tabs.js", "js/tabs/biblioteca.js", "js/tabs/banda.js", "js/tabs/extractor.js", "js/tabs/texto.js", "js/tabs/gp.js", "js/tabs/formas.js", "js/tabs/pistas.js", "js/ui/tabstaff.js", "js/ui/bigchord.js", "js/recorder.js", "js/views/mastil.js", "js/customchords.js", "js/ui/chordeditor.js",
 ];
 self.addEventListener("install", e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting())); });

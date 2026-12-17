@@ -108,6 +108,14 @@ export const TAB_BAND_SPECS = {
   "ej-travis": ["arpegio", "pad", "C | Am"],
   "ej-string-skip": ["rock8", "pad", "Am"],
   "ej-pentas-slide": ["rock8", "crunch", "Am:2 G:2"],
+  "ej-hendrix-double": ["balada", "pad", "Em:2 G:2 | Am:2 Em:2"],
+  "ej-hendrix-purple": ["rock8", "crunch", "E7 | E7"],
+  "ej-sweep-am": ["metal", "crunch", "Am:2 F:2 | G:2 Am:2"],
+  "ej-alt-neo": ["metal", "crunch", "Em | Em"],
+  "ej-legato-3nps": ["rock8", "pad", "G | Em"],
+  "ej-gilmour-bends": ["balada", "pad", "Em | Em"],
+  "ej-hybrid-pick": ["country", "acustica", "D | D"],
+  "ej-tapping-vh": ["metal", "crunch", "Am | G:2 Am:2"],
 };
 
 function normBass(m) {
