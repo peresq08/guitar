@@ -6,7 +6,9 @@ import { data, save, tabs, saveTabs, toast, esc, practiceStart, practiceEnd, $ }
 import * as A from "../audio.js";
 import { parseTextTab, stdTuning } from "../tabs/texto.js";
 import { builtinTabs, builtinRiffs, builtinExercises, TAB_STYLES } from "../tabs/biblioteca.js";
-import { buildTabBacking } from "../tabs/banda.js";
+import { buildTabBacking, attachTextTabBacking } from "../tabs/banda.js";
+import { extractFromWebText } from "../tabs/extractor.js";
+import { isDesktop, listLocalTabs, fetchLocalTabBytes, saveLocalTab } from "../desktop.js";
 import { loadAlphaTab, readScore, listTracks, guessTrack, trackToTab, tuningLabel, tracksForBacking, fixTabTexts, fixText } from "../tabs/gp.js";
 import { TabStaff, fretMini, noteName, pcName, stringName, renderFullTab } from "../ui/tabstaff.js";
 import { findShapes, shapeHint } from "../tabs/formas.js";
@@ -147,8 +149,10 @@ export function mountTabs(container) {
   });
   window.addEventListener("riff:stop-audio", () => { if (PL.run) stopListen(); });
   window.addEventListener("riff:stop-tabs", () => stopAll());
+  window.addEventListener("riff:desktop-state", () => paintDesktopBox());
   renderImport();
   render();
+  if (isDesktop()) syncLocalTabs({ silent: true });
 }
 export function showTab(id, opts = {}) {
   if (!allTabs().some(t => t.id === id)) return;
@@ -361,10 +365,64 @@ function renderLib() {
   });
 }
 
+function paintDesktopBox() {
+  const box = $("#tbDesktopBox", el); if (!box) return;
+  box.hidden = !isDesktop();
+}
+async function syncLocalTabs({ silent = false } = {}) {
+  if (!isDesktop()) return;
+  const st = $("#tbLocalMsg", el);
+  if (st) st.textContent = "Revisando carpeta mis-tabs/…";
+  try {
+    const files = await listLocalTabs();
+    const existing = new Set(tabs.map(t => t.archivo).filter(Boolean));
+    const pending = files.filter(f => !existing.has(f.name));
+    if (!pending.length) {
+      if (st) st.textContent = files.length ? `${files.length} archivo(s) en mis-tabs/ ya sincronizados.` : "Carpeta mis-tabs/ lista. Suelta archivos .gp, .musicxml o .txt ahí.";
+      if (!silent) toast(files.length ? "Todas las tabs de mis-tabs/ ya están cargadas" : "La carpeta mis-tabs/ está vacía");
+      return;
+    }
+    let loaded = 0;
+    for (const f of pending) {
+      const bytes = await fetchLocalTabBytes(f.name);
+      if (!bytes) continue;
+      if (/\.(txt|tab)$/i.test(f.name)) {
+        const text = new TextDecoder("utf-8").decode(bytes);
+        const wx = extractFromWebText(text, { fallbackTitle: f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ") });
+        const tabObj = wx.tab || parseTextTab(text, { titulo: f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ") }).tab;
+        if (tabObj) {
+          tabObj.archivo = f.name;
+          attachTextTabBacking(tabObj);
+          if (addTab(tabObj)) loaded++;
+        }
+      } else {
+        const at = await loadAlphaTab().catch(() => null);
+        if (!at) continue;
+        const score = await readScore(bytes, at).catch(() => null);
+        if (!score) continue;
+        const tracks = listTracks(score);
+        if (!tracks.length) continue;
+        const best = guessTrack(tracks);
+        if (best) { finishImport(score, best.i, f.name); loaded++; }
+      }
+    }
+    if (st) st.textContent = loaded ? `Cargadas ${loaded} tab(s) nueva(s) de mis-tabs/.` : "Carpeta mis-tabs/ sincronizada.";
+    if (loaded) toast(`${loaded} tab(s) cargadas desde mis-tabs/`);
+  } catch (e) {
+    if (st) st.textContent = "No pude leer mis-tabs/.";
+  }
+}
+
 /* ---------- Importar ---------- */
 function renderImport() {
   const box = $("#tbImport", el);
   box.innerHTML = `<h3>Importar una tab</h3>
+    <div id="tbDesktopBox" class="tbdesktop" ${isDesktop() ? "" : "hidden"}>
+      <div class="row between" style="gap:8px;align-items:center">
+        <div><b>App local · carpeta mis-tabs/</b><div class="note" id="tbLocalMsg">Suelta archivos .gp, .musicxml o .txt en mis-tabs/</div></div>
+        <button class="btn small primary" id="tbSyncLocal">Sincronizar</button>
+      </div>
+    </div>
     <div class="tbdrop" id="tbDrop">
       <label class="btn primary" for="tbFile">Abrir archivo Guitar Pro o MusicXML</label>
       <input type="file" id="tbFile" accept=".gp,.gp3,.gp4,.gp5,.gpx,.gp7,.xml,.musicxml,.mxl" hidden>
@@ -372,34 +430,54 @@ function renderImport() {
     </div>
     <p class="note" id="tbFileMsg" role="status"></p>
     <details class="tbpaste">
-      <summary>Pegar una tab de texto</summary>
+      <summary>Pegar una tab de texto o página web</summary>
       <div class="stack" style="gap:8px;margin-top:8px">
         <div class="grid2"><label>Canción<input type="text" id="tbTitle" placeholder="Nombre"></label><label>Artista<input type="text" id="tbArtist" placeholder="Opcional"></label></div>
         <textarea id="tbText" rows="8" spellcheck="false" placeholder="e|-----0-----3--|&#10;B|---1---1------|&#10;G|-0-------0----|&#10;D|--------------|&#10;A|--------------|&#10;E|--------------|"></textarea>
-        <div class="row"><button class="btn" id="tbPaste">Importar texto</button><span class="note" id="tbPasteMsg" role="status"></span></div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <button class="btn primary" id="tbPaste">Importar texto</button>
+          <button class="btn" id="tbPasteClip">Pegar portapapeles</button>
+          <span class="note" id="tbPasteMsg" role="status"></span>
+        </div>
       </div>
     </details>
     <details class="tbhelp">
       <summary>¿Dónde consigo tabs así?</summary>
       <ul>
-        <li><b>Archivos de Guitar Pro</b> (lo mejor: traen ritmo y tempo). En los sitios de tabs, busca la versión "Guitar Pro" de la canción y su botón de descarga. Muchos sitios piden cuenta o suscripción para descargar.</li>
-        <li><b>MusicXML</b>: en partituras de MuseScore u otros editores, usa Exportar o Descargar → MusicXML.</li>
-        <li><b>Tabs de texto</b>: selecciona la tab en la página, cópiala y pégala arriba. Pega los renglones completos (e|, B|, G|…); los nombres de sección como [Intro] se aprovechan.</li>
-        <li><b>PDF</b>: si puedes seleccionar el texto del PDF, cópialo y pégalo. Si el PDF es una imagen (por ejemplo, una página impresa a PDF), no se puede leer.</li>
+        <li><b>Archivos de Guitar Pro</b> (lo mejor: traen ritmo, tempo y todas las pistas). En los sitios de tabs, busca la versión "Guitar Pro" de la canción.</li>
+        <li><b>MusicXML</b>: en partituras de MuseScore u otros editores, usa Exportar → MusicXML.</li>
+        <li><b>Tabs de texto o páginas web</b>: selecciona el texto de la tab o canción en la página, cópialo y pégalo arriba. Riff limpia el ruido web y genera banda automática.</li>
+        <li><b>PDF</b>: si puedes seleccionar el texto del PDF, cópialo y pégalo.</li>
       </ul>
-      <p class="note">Las tabs se guardan solo en este dispositivo y viajan en tu respaldo de Progreso.</p>
+      <p class="note">Las tabs se guardan en este dispositivo (y en <code>mis-tabs/</code> si usas el modo escritorio).</p>
     </details>`;
+  $("#tbSyncLocal", box).onclick = () => syncLocalTabs({ silent: false });
   const file = $("#tbFile", box);
   file.onchange = () => { if (file.files[0]) importFile(file.files[0]); file.value = ""; };
   const drop = $("#tbDrop", box);
   drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
   drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) importFile(f); });
+  $("#tbPasteClip", box).onclick = async () => {
+    try {
+      const txt = await navigator.clipboard.readText();
+      if (txt) { $("#tbText", box).value = txt; toast("Texto pegado: revisa o pulsa Importar texto"); }
+      else toast("El portapapeles está vacío");
+    } catch (e) { toast("Pega manualmente con Ctrl+V"); $("#tbText", box).focus(); }
+  };
   $("#tbPaste", box).onclick = () => {
     const msg = $("#tbPasteMsg", box);
-    const r = parseTextTab($("#tbText", box).value, { titulo: $("#tbTitle", box).value.trim(), artista: $("#tbArtist", box).value.trim() });
+    const raw = $("#tbText", box).value, ti = $("#tbTitle", box).value.trim(), ar = $("#tbArtist", box).value.trim();
+    const wx = extractFromWebText(raw, { fallbackTitle: ti, fallbackArtist: ar });
+    const r = wx.tab ? { tab: wx.tab } : parseTextTab(raw, { titulo: ti, artista: ar });
     if (r.error) { msg.textContent = r.error; return; }
-    if (addTab(r.tab)) { msg.textContent = ""; $("#tbText", box).value = ""; $("#tbTitle", box).value = ""; $("#tbArtist", box).value = ""; toast(`Tab importada: ${r.tab.compases.length} compases, ${r.tab.notas} notas`); }
+    if (!ti && wx.titulo && wx.titulo !== "Canción importada") r.tab.titulo = wx.titulo;
+    if (!ar && wx.artista) r.tab.artista = wx.artista;
+    attachTextTabBacking(r.tab);
+    if (addTab(r.tab)) {
+      msg.textContent = ""; $("#tbText", box).value = ""; $("#tbTitle", box).value = ""; $("#tbArtist", box).value = "";
+      toast(`Tab importada con banda: ${r.tab.compases.length} compases, ${r.tab.notas} notas`);
+    }
   };
 }
 function addTab(t) {
@@ -415,8 +493,10 @@ async function importFile(f) {
   let at;
   try { at = await loadAlphaTab(); }
   catch (e) { msg.textContent = "No pude descargar el lector de Guitar Pro. Revisa tu conexión: solo se necesita la primera vez."; return; }
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  if (isDesktop()) saveLocalTab(f.name, bytes).catch(() => {});
   let score;
-  try { score = await readScore(new Uint8Array(await f.arrayBuffer()), at); }
+  try { score = await readScore(bytes, at); }
   catch (e) { msg.textContent = "No reconocí este archivo. Funciona con Guitar Pro 3 a 8 (.gp3, .gp4, .gp5, .gpx, .gp) y MusicXML sin comprimir (.musicxml o .xml)."; return; }
   const tracks = listTracks(score);
   if (!tracks.length) { msg.textContent = "El archivo no tiene pistas con tablatura (solo batería o voz sin cuerdas)."; return; }
@@ -592,6 +672,7 @@ function playEvent(t, e, when, nextEv = null) {
       pm: n[3].includes("m"),
       bend: n[3].includes("b") ? 2 : 0,
       harm: n[3].includes("*"),
+      vib: n[3].includes("~"),
       slideTo: nn ? target(t, nn) : null,
     });
   });
@@ -683,7 +764,7 @@ function playBacking(x, when, t) {
   if (x.tipo === "bajo") { A.bass(x.ms[0] + sh, when, Math.max(.12, Math.min(x.d, 1.6)), .78 * v); return; }
   if (x.tipo === "teclado") { A.pad(x.ms.map(m => m + sh), when, Math.max(.25, Math.min(x.d, 3.2)), .68 * v); return; }
   if (x.tipo === "voz") { x.ms.forEach(m => A.beep(mtof(m + sh), Math.max(.18, Math.min(x.d, 1.6)), when, .05 * v, "triangle")); return; }
-  x.ms.forEach((m, q) => A.pluck(m + sh, when + q * .014, .16 * v, Math.min(2.2, x.d + .2), { tone: x.tone || "acustica" }));
+  x.ms.forEach((m, q) => A.pluck(m + sh, when + q * .014, .16 * v, Math.min(2.2, x.d + .2), { tone: x.tone || "acustica", pan: -.22 }));
 }
 function drum(m, t, v) {
   if (m === 35 || m === 36) A.kick(t, .9 * v);
@@ -723,6 +804,15 @@ function openMixer() {
     <p class="sheet-lead">Elige qué instrumentos suenan contigo al pulsar <b>Escuchar</b> y al practicar <b>Con tempo</b>. Tu pista (<b>${esc(t.pista)}</b>) suena con <i>Escuchar</i> o con el <i>Sonido guía</i>.</p>
     <ul class="cal-list" id="tbMixList">${bk.map(x => `<li><label class="switch" style="width:100%"><input type="checkbox" data-mix="${x.i}" ${mixOn(t, x) ? "checked" : ""}> <span><b>${esc(x.nombre)}</b> <small class="note">· ${TIPO[x.tipo] || x.tipo}</small></span></label></li>`).join("")}</ul>
     <label class="ms-meter">Volumen de la banda <input type="range" id="tbMixVol" min="0.1" max="1.5" step="0.05" value="${mixVol(t)}" style="accent-color:var(--amber-2)"></label>
+    <div class="grid2" style="margin-top:6px">
+      <label class="field">Motor de sonido
+        <select id="tbMixEng">
+          <option value="studio" ${A.getAudioEngine() === "studio" ? "selected" : ""}>Estudio · Samples reales</option>
+          <option value="synth" ${A.getAudioEngine() === "synth" ? "selected" : ""}>Sintetizador ligero</option>
+        </select>
+      </label>
+      <div class="field"><span>Estado del motor</span><span class="note" id="tbMixEngSt">${(() => { const s = A.audioStatus(); return s.mode === "studio" ? (s.ready ? `Estudio listo ✓ (${s.readyCount}/${s.total})` : `Cargando samples (${s.readyCount}/${s.total})…`) : "Sintetizador ligero"; })()}</span></div>
+    </div>
     <p class="note">Si calificas con el micrófono, usa audífonos: así el micrófono no confunde la banda con tu guitarra.</p>` : ""}
     ${t.fuente === "gp" && !t.pistas ? `<p class="note">Esta tab se importó antes de poder cambiar de pista. Para elegir otra guitarra, vuelve a importar el archivo.</p>` : ""}
     <div class="row between sheet-foot"><button class="btn" id="tbBandTest">${PL.run ? "Detener prueba" : "▶ Escuchar con banda"}</button><button class="btn primary" data-close>Listo</button></div>`;
@@ -739,6 +829,11 @@ function openMixer() {
   });
   body.querySelectorAll("[data-mix]").forEach(c => c.onchange = () => { const p = progBase(t); p.mix = p.mix || {}; p.mix[c.dataset.mix] = c.checked; save(); paintMix(); });
   $("#tbMixVol", body)?.addEventListener("input", e => { progBase(t).mixVol = +e.target.value; save(); });
+  $("#tbMixEng", body)?.addEventListener("change", e => {
+    A.setAudioEngine(e.target.value);
+    const s = A.audioStatus(), lbl = $("#tbMixEngSt", body);
+    if (lbl) lbl.textContent = s.mode === "studio" ? (s.ready ? `Estudio listo ✓ (${s.readyCount}/${s.total})` : `Cargando samples (${s.readyCount}/${s.total})…`) : "Sintetizador ligero";
+  });
   body.querySelectorAll("input[name=tbLearn]").forEach(r => r.onchange = async () => {
     const ok = await switchTrack(t, +r.value);
     if (ok) { closeSheet(); toast(`Ahora aprendes: ${t.pista}`); }
@@ -750,15 +845,21 @@ function openSettings() {
   const t = curTab(), p = prog(t);
   const { body } = sheet("Ajustes de práctica", () => { staff.setLabels(viewTuning(t)); show(); });
   const tl = tuningName(t);
+  const st = A.audioStatus();
   body.innerHTML = `${isStd(t) ? `<p class="sheet-lead">Esta tab está en afinación estándar.</p>` : `
     <div class="ms-block"><b>Esta tab está en ${esc(tl.long)}</b>
       <label class="field">Tu guitarra está
         <select id="tbTuneSel"><option value="tab">afinada como la tab (${esc(tl.short)})</option><option value="std">en afinación estándar</option></select></label>
       <span class="note">Los trastes son los mismos; la app ajusta qué notas espera escuchar y cómo suenan.</span>
       ${t.cuerdas === 6 ? `<button class="btn" id="tbTuneGo">Afinar así en el afinador</button>` : ""}</div>`}
-    <div class="ms-block"><b>Sonido de guitarra</b><span class="note">Para Escuchar y el Sonido guía.</span>
-      <label class="field">Tono
-        <select id="tbToneSel"><option value="">Automático según el riff</option><option value="acustica">Acústica</option><option value="limpia">Eléctrica limpia</option><option value="crunch">Rock (crunch)</option></select></label></div>
+    <div class="ms-block"><b>Motor y sonido de guitarra</b><span class="note">Para Escuchar, banda y el Sonido guía.</span>
+      <div class="grid2">
+        <label class="field">Motor de audio
+          <select id="tbEngSel"><option value="studio" ${st.mode === "studio" ? "selected" : ""}>Estudio · Samples reales</option><option value="synth" ${st.mode === "synth" ? "selected" : ""}>Sintetizador ligero</option></select></label>
+        <label class="field">Tono
+          <select id="tbToneSel"><option value="">Automático según el riff</option><option value="acustica">Acústica</option><option value="limpia">Eléctrica limpia</option><option value="crunch">Rock (crunch)</option></select></label>
+      </div>
+      <span class="note" id="tbEngNote">${st.mode === "studio" ? (st.ready ? `Samples reales activos (${st.readyCount}/${st.total} instrumentos)` : `Cargando samples reales en segundo plano (${st.readyCount}/${st.total})…`) : "Modo ligero sin descarga de samples"}</span></div>
     <div class="ms-block"><b>Movimiento de la tab</b><span class="note">Al escuchar y al tocar con tempo.</span>
       <div class="seg" role="radiogroup" aria-label="Movimiento de la tab"><button role="radio" data-mov="nota">Nota por nota</button><button role="radio" data-mov="continuo">Continuo</button></div>
       <span class="note" id="tbMovNote"></span></div>
@@ -777,6 +878,14 @@ function openSettings() {
   paintMov();
   const tt = $("#tbToneSel", body);
   if (tt) { tt.value = data.ajustes.tabTone || ""; tt.onchange = () => { data.ajustes.tabTone = tt.value; save(); }; }
+  const te = $("#tbEngSel", body);
+  if (te) {
+    te.onchange = () => {
+      A.setAudioEngine(te.value);
+      const s2 = A.audioStatus();
+      $("#tbEngNote", body).textContent = s2.mode === "studio" ? (s2.ready ? `Samples reales activos (${s2.readyCount}/${s2.total} instrumentos)` : `Cargando samples reales (${s2.readyCount}/${s2.total})…`) : "Modo ligero sin descarga de samples";
+    };
+  }
   const ck = $("#tbClick", body), au = $("#tbAuto", body);
   ck.checked = data.ajustes.tabClick !== false; au.checked = data.ajustes.tabAuto !== false;
   ck.onchange = () => { data.ajustes.tabClick = ck.checked; save(); }; au.onchange = () => { data.ajustes.tabAuto = au.checked; save(); };

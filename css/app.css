@@ -1029,3 +1029,11 @@ select optgroup{font-weight:700;color:var(--muted)}
 .brw-prev.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 .brw-bpm{font-family:var(--mono);font-size:.72rem;color:var(--muted);padding:1px 6px;border-radius:6px;background:rgba(255,255,255,.05);border:1px solid var(--line)}
 .brw-tabbtn{border-color:rgba(242,163,58,.4);color:var(--accent)}
+
+/* Extractor web y modo escritorio local (v5.0) */
+.wx-links{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.wx-preview{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.03);display:flex;flex-direction:column;gap:6px}
+.wx-meta{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}
+.wx-meta b{font-family:var(--display);font-size:1.15rem}
+.wx-secs{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:3px;font-size:.9rem}
+.tbdesktop{padding:10px 12px;border-radius:12px;border:1px solid rgba(242,163,58,.4);background:rgba(242,163,58,.08);margin-bottom:10px}

@@ -66,6 +66,8 @@ function metaLine(raw, meta) {
   if (bm) { const v = +bm[1]; if (v >= 30 && v <= 280) { meta.tempo = v; hit = true; } }
   const cp = s.match(/^capo\s*[:=]?\s*(\d{1,2})\b/i);
   if (cp) { meta.capo = Math.min(12, +cp[1]); hit = true; }
+  const tm = s.match(/^(?:time|meter|comp[aá]s)\s*[:=]\s*(\d{1,2})\s*\/\s*(\d{1,2})\b/i);
+  if (tm) { const n = +tm[1], d = +tm[2]; if (n >= 2 && n <= 12 && [2, 4, 8].includes(d)) { meta.meter = [n, d]; hit = true; } }
   const tn = s.match(/^(?:tuning|afinaci[oó]n)\s*[:=]\s*(.+)$/i);
   if (tn) {
     const p = TUNING_PRESETS.find(([re]) => re.test(tn[1]));
@@ -99,7 +101,7 @@ function labelsToTuning(labels, fallback = null) {
 // Devuelve { tab } o { error }
 export function parseTextTab(text, { titulo = "", artista = "" } = {}) {
   const lines = String(text || "").replace(/\r/g, "").split("\n");
-  const blocks = [], meta = { tempo: null, capo: 0, afin: null };
+  const blocks = [], meta = { tempo: null, capo: 0, afin: null, meter: null };
   let cur = null, pendingSec = null, lastText = -10, pendingPm = null, pendingRhythm = null;
   lines.forEach((raw, i) => {
     const L = tabLine(raw);
@@ -205,7 +207,9 @@ export function parseTextTab(text, { titulo = "", artista = "" } = {}) {
   gaps.sort((a, b) => a - b);
   const unit = gaps.length ? gaps[gaps.length >> 1] : 2, tpc = (Q / 2) / unit;
   const bars = barDefs.map(d => d.start);
-  const compases = barDefs.map(d => ({ s: Math.round(d.start * tpc), len: Math.max(Q, Math.round(d.w * tpc)), n: 4, d: 4, ...(d.sec ? { sec: d.sec } : {}) }));
+  const mN = meta.meter?.[0] || 4, mD = meta.meter?.[1] || 4;
+  const meterBarTicks = Math.round(Q * 4 * mN / mD);
+  const compases = barDefs.map(d => ({ s: Math.round(d.start * tpc), len: Math.max(Q, Math.round(d.w * tpc)), n: mN, d: mD, ...(d.sec ? { sec: d.sec } : {}) }));
   const barOf = col => { let k = 0; while (k + 1 < bars.length && bars[k + 1] <= col) k++; return k; };
   const hasExplicit = cols.some(e => e.dur != null);
   let runT = Math.round(cols[0].p * tpc);
@@ -217,12 +221,19 @@ export function parseTextTab(text, { titulo = "", artista = "" } = {}) {
     return { c: barOf(e.p), t, d: Math.round(d), n: e.n.map(x => [x.s, x.f, afin[x.s] + (meta.capo || 0) + x.f, x.fl]) };
   });
   if (hasExplicit) {
-    // Recalcula el inicio (s) de cada compás con base en las duraciones reales
+    // Recalcula el inicio (s) y duración real (len) de cada compás con base en las duraciones explícitas
     compases.forEach((c, k) => {
-      const first = ev.find(e => e.c === k);
-      if (first) c.s = first.t;
-      else if (k > 0) c.s = compases[k - 1].s + Q * 4;
+      const barEvs = ev.filter(e => e.c === k);
+      if (barEvs.length) {
+        c.s = barEvs[0].t;
+        const last = barEvs[barEvs.length - 1];
+        c.len = Math.max(meterBarTicks, (last.t + last.d) - c.s);
+      } else if (k > 0) {
+        c.s = compases[k - 1].s + compases[k - 1].len;
+        c.len = meterBarTicks;
+      }
     });
+    for (let k = 0; k + 1 < compases.length; k++) compases[k].len = Math.max(Q, compases[k + 1].s - compases[k].s);
   }
   // quita compases vacíos al final y renumera
   const used = [...new Set(ev.map(e => e.c))].sort((a, b) => a - b), map = new Map(used.map((c, k) => [c, k]));

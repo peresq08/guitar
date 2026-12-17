@@ -2,6 +2,7 @@ import { data, onChange, streak, practiceDays, dayKey, applyLane, $, $$ } from "
 import { currentLevel, ensureSongs } from "./plan.js";
 import { registerCustomChords } from "./customchords.js";
 import * as A from "./audio.js";
+import { probeDesktop } from "./desktop.js";
 import { startRecording, stopRecording, isRecording, onRecState, fmtDur } from "./recorder.js";
 import { recLabel } from "./views/practicar.js";
 import * as hoy from "./views/hoy.js";
@@ -83,6 +84,7 @@ document.addEventListener("keydown", e => {
   }
 });
 
+probeDesktop();
 registerCustomChords(); ensureSongs(); applyLane();
 A.mic.echo = data.ajustes.eco !== false; A.setSensitivity(data.ajustes.micSens || "media");
 for (const [k, v] of Object.entries(VIEWS)) v.mount($("#v-" + k));

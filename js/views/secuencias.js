@@ -1,6 +1,6 @@
 // Secuencias de acordes: arma la progresión de una canción y practica los cambios en orden, con clic,
 // banda virtual multipista, tempo automático y calificación por micrófono acorde por acorde.
-import { data, save, toast, esc, practiceStart, practiceEnd, $ } from "../store.js";
+import { data, save, tabs, saveTabs, toast, esc, practiceStart, practiceEnd, $ } from "../store.js";
 import { CHORDS, STD, diagram, chordRootMidi } from "../chords.js";
 import * as A from "../audio.js";
 import { classify, chordTemplate } from "../detect.js";
@@ -10,6 +10,9 @@ import { allPatterns, patternById, playHit, STRUM_SYMBOL } from "./rasgueo.js";
 import { LIBRARY, CATS, DIFF, difficulty, LEVELS, currentLevel } from "../plan.js";
 import { BigChords } from "../ui/bigchord.js";
 import { tabForSong } from "../tabs/biblioteca.js";
+import { extractFromWebText, searchLinks } from "../tabs/extractor.js";
+import { attachTextTabBacking } from "../tabs/banda.js";
+import { isDesktop, fetchPublicPage } from "../desktop.js";
 
 let el;
 const BEATS = [1, 2, 3, 4, 6, 8];
@@ -453,19 +456,35 @@ function openBandMixer() {
         </select>
       </label>
     </div>
+    <div class="grid2" style="margin-top:8px">
+      <label class="field">Motor de sonido
+        <select id="bmEngine">
+          <option value="studio" ${A.getAudioEngine() === "studio" ? "selected" : ""}>Estudio · Samples reales</option>
+          <option value="synth" ${A.getAudioEngine() === "synth" ? "selected" : ""}>Sintetizador ligero</option>
+        </select>
+      </label>
+      <div class="field"><span>Estado del motor</span><span class="note" id="bmEngState"></span></div>
+    </div>
     <label class="ms-meter" style="margin-top:8px">Volumen de la banda <input type="range" id="bmVol" min="0.2" max="1.4" step="0.05" value="${cfg.vol}" style="accent-color:var(--amber-2)"></label>
     <p class="note">Si usas <i>Calificar con micrófono</i>, ponte audífonos para que el micrófono escuche solo tu guitarra.</p>
     <div class="row between sheet-foot">
       <button class="btn" id="bmPreview" data-sqprev="mixer">▶ Probar banda con esta canción</button>
       <button class="btn primary" data-close>Listo</button>
     </div>`;
+  const paintEng = () => {
+    const lbl = $("#bmEngState", body); if (!lbl) return;
+    const s = A.audioStatus();
+    lbl.textContent = s.mode === "studio" ? (s.ready ? `Estudio listo ✓ (${s.readyCount}/${s.total})` : `Cargando samples (${s.readyCount}/${s.total})…`) : "Sintetizador ligero activo";
+  };
+  paintEng();
   $("#bmMaster", body).onchange = e => { data.ajustes.secBand = e.target.checked; $("#sqBand", el).checked = e.target.checked; save(); paintBandBtn(); };
   $("#bmDrums", body).onchange = e => { data.ajustes.secBandDrums = e.target.checked; save(); paintBandBtn(); };
   $("#bmBass", body).onchange = e => { data.ajustes.secBandBass = e.target.checked; save(); paintBandBtn(); };
   $("#bmKeys", body).onchange = e => { data.ajustes.secBandKeys = e.target.value; save(); paintBandBtn(); };
   $("#bmTone", body).onchange = e => { data.ajustes.secTone = e.target.value; save(); };
+  $("#bmEngine", body).onchange = e => { A.setAudioEngine(e.target.value); paintEng(); };
   $("#bmVol", body).oninput = e => { data.ajustes.secBandVol = +e.target.value; save(); };
-  $("#bmPreview", body).onclick = () => previewSequence(q, "mixer");
+  $("#bmPreview", body).onclick = () => { previewSequence(q, "mixer"); setTimeout(paintEng, 150); };
 }
 
 /* ---------- Estadísticas ---------- */
@@ -507,7 +526,7 @@ function renderEditor() {
   const songs = (data.canciones || []).map(s => `<option value="${s.id}" ${q.cancion === s.id ? "selected" : ""}>${esc(s.titulo)}</option>`).join("");
   box.innerHTML = `
     <div class="row between"><div class="label">Editar secuencia</div>
-      <div class="row"><button class="btn small" id="qNew">Nueva</button><button class="btn small" id="qDel">Borrar</button></div></div>
+      <div class="row"><button class="btn small" id="qImportWeb" title="Extraer acordes y tabs de una página web o texto">Importar web</button><button class="btn small" id="qNew">Nueva</button><button class="btn small" id="qDel">Borrar</button></div></div>
     <label class="field" for="qName">Nombre<input type="text" id="qName" maxlength="60" value="${esc(q.nombre)}"></label>
     <label class="field" for="qSong">Canción del repertorio (opcional)<select id="qSong"><option value="">Ninguna</option>${songs}</select></label>
     <div class="stack" style="gap:6px">
@@ -553,6 +572,7 @@ function renderEditor() {
     data.secuencias.push(q2); data.ajustes.secId = q2.id; save(); render();
     setTimeout(() => $("#qName", el)?.focus(), 0);
   };
+  $("#qImportWeb", box).onclick = () => { if (!P.run && !LRN.run) openWebExtractor(); };
   let armed = false;
   $("#qDel", box).onclick = e => {
     if (P.run) return;
@@ -869,6 +889,7 @@ function openBrowser() {
         <option value="anio" ${f.sort === "anio" ? "selected" : ""}>Orden: Año</option>
       </select>
       <div class="seg" role="radiogroup" aria-label="Dificultad" id="brDif">${["todas", "facil", "intermedia", "avanzada"].map(d => `<button role="radio" data-d="${d}" aria-checked="${f.dif === d}">${d === "todas" ? "Toda dif." : DIFF[d]}</button>`).join("")}</div>
+      <button class="btn small" id="brImportBtn" title="Importar canción o tab desde una página o texto">+ Importar web</button>
     </div>
     <div class="brw-quick" role="radiogroup" aria-label="Filtro rápido" id="brQuick"></div>
     <div class="brw-cats" role="radiogroup" aria-label="Género" id="brCats">${[["todas", "Todos los géneros"], ...Object.entries(CATS)].filter(([k]) => k === "todas" || catCount(k)).map(([k, v]) => `<button role="radio" data-c="${k}" aria-checked="${f.cat === k}">${v}${k === "todas" ? "" : ` <small>${catCount(k)}</small>`}</button>`).join("")}</div>
@@ -1007,7 +1028,205 @@ function openBrowser() {
   body.querySelectorAll("[data-c]").forEach(b => b.onclick = () => { f.cat = b.dataset.c; body.querySelectorAll("[data-c]").forEach(x => x.setAttribute("aria-checked", x === b)); save(); paint(); });
   $("#brSort", body).onchange = e => { f.sort = e.target.value; save(); paint(); };
   $("#brQ", body).oninput = e => { f.q = e.target.value; paint(); };
+  $("#brImportBtn", body).onclick = () => { stopPreview(); openWebExtractor(f.q); };
   paintQuick();
   paint();
   setTimeout(() => $("#brQ", body)?.focus(), 50);
+}
+
+/* ---------- Extractor inteligente de páginas de acordes y tabs ---------- */
+function openWebExtractor(initialQuery = "") {
+  const { body } = sheet("Importar acordes o tabs de una página");
+  body.closest(".sheet").classList.add("wide");
+  const links = searchLinks(initialQuery || cur()?.nombre || "");
+  body.innerHTML = `
+    <p class="sheet-lead">Pega el texto copiado de cualquier hoja de acordes o tab (Ultimate Guitar, LaCuerda, Songsterr…) o intenta leer una URL pública abierta. Riff detecta título, artista, capo, BPM, secciones de acordes y tablatura.</p>
+    <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+      <input type="url" id="wxUrl" placeholder="https://… (opcional: URL pública abierta)" style="flex:1 1 260px" aria-label="URL pública">
+      <button class="btn small" id="wxFetch" ${isDesktop() ? "" : 'title="En versión web, copia y pega el texto abajo; en la app local descarga URLs públicas"'}>Leer URL</button>
+      <button class="btn small" id="wxPaste">Pegar portapapeles</button>
+    </div>
+    <div class="wx-links">
+      <span class="note">Buscar canción en:</span>
+      ${links.map(l => `<a class="btn small ghost" href="${l.url}" target="_blank" rel="noopener">${esc(l.name)} ↗</a>`).join("")}
+    </div>
+    <div class="grid2">
+      <label class="field">Título<input type="text" id="wxTitle" placeholder="Se detecta solo si viene en el texto"></label>
+      <label class="field">Banda / Artista<input type="text" id="wxArtist" placeholder="Opcional"></label>
+    </div>
+    <textarea id="wxRaw" rows="7" spellcheck="false" placeholder="Ejemplo:&#10;Wonderwall Chords by Oasis&#10;Capo: 2nd fret · 87 BPM&#10;[Verse]&#10;Em7  G  Dsus4  A7sus4&#10;Today is gonna be the day..."></textarea>
+    <div class="wx-preview" id="wxPrev"><span class="note">Pega o lee una página para ver las secciones y acordes detectados.</span></div>
+    <div class="row between sheet-foot">
+      <label class="chip-toggle"><input type="checkbox" id="wxKeepTab" checked> Guardar tab ASCII si se detecta</label>
+      <div class="row" style="gap:8px">
+        <button class="btn" data-close>Cancelar</button>
+        <button class="btn primary" id="wxSave" disabled>Guardar y practicar</button>
+      </div>
+    </div>`;
+
+  let lastParsed = null;
+  const analyze = () => {
+    const raw = $("#wxRaw", body).value;
+    const prev = $("#wxPrev", body), saveBtn = $("#wxSave", body);
+    if (!raw.trim()) {
+      lastParsed = null;
+      prev.innerHTML = `<span class="note">Pega el texto de la canción arriba para analizarlo.</span>`;
+      saveBtn.disabled = true;
+      return;
+    }
+    const res = extractFromWebText(raw, { fallbackTitle: $("#wxTitle", body).value, fallbackArtist: $("#wxArtist", body).value });
+    if (!$("#wxTitle", body).value.trim() && res.titulo && res.titulo !== "Canción importada") $("#wxTitle", body).value = res.titulo;
+    if (!$("#wxArtist", body).value.trim() && res.artista) $("#wxArtist", body).value = res.artista;
+    lastParsed = res;
+    const ok = res.secciones.length > 0 || !!res.tab;
+    saveBtn.disabled = !ok;
+    if (!ok) {
+      prev.innerHTML = `<span class="note">No detecté acordes ni líneas de tab todavía. Asegúrate de copiar las líneas con nombres de acordes (G, Am, D…) o renglones de tablatura (e|---|).</span>`;
+      return;
+    }
+    prev.innerHTML = `
+      <div class="wx-meta">
+        <b>${esc($("#wxTitle", body).value.trim() || res.titulo)}</b>
+        ${res.artista || $("#wxArtist", body).value.trim() ? `<span>· ${esc($("#wxArtist", body).value.trim() || res.artista)}</span>` : ""}
+        <span class="brw-bpm">${res.bpm} BPM</span>
+        ${res.capo ? `<span class="brw-bpm">Capo ${res.capo}</span>` : ""}
+      </div>
+      ${res.secciones.length ? `<ul class="wx-secs">${res.secciones.map(s => `<li><b>${esc(s.nombre)}:</b> <span class="num">${esc(s.acordes.join(" · "))}</span></li>`).join("")}</ul>` : ""}
+      ${res.tab ? `<p class="note">✓ Tab ASCII detectada: <b>${res.tab.compases.length} compases</b>, ${res.tab.notas} notas.</p>` : ""}
+      ${res.simplificados.length ? `<p class="note">Acordes adaptados al diccionario: ${esc(res.simplificados.slice(0, 6).join(", "))}</p>` : ""}`;
+  };
+
+  $("#wxRaw", body).oninput = analyze;
+  $("#wxTitle", body).oninput = () => { if (lastParsed) analyze(); };
+  $("#wxArtist", body).oninput = () => { if (lastParsed) analyze(); };
+
+  $("#wxPaste", body).onclick = async () => {
+    try {
+      const txt = await navigator.clipboard.readText();
+      if (txt) { $("#wxRaw", body).value = txt; analyze(); }
+      else toast("El portapapeles está vacío");
+    } catch (e) {
+      toast("Pega manualmente en el cuadro con Ctrl+V");
+      $("#wxRaw", body).focus();
+    }
+  };
+
+  $("#wxFetch", body).onclick = async () => {
+    const u = $("#wxUrl", body).value.trim();
+    if (!u) { toast("Escribe una URL primero"); return; }
+    if (!isDesktop()) {
+      toast("En versión web, abre el enlace en tu navegador, copia el texto (Ctrl+A, Ctrl+C) y pégalo abajo.");
+      return;
+    }
+    $("#wxPrev", body).innerHTML = `<span class="note">Leyendo URL pública…</span>`;
+    try {
+      const r = await fetchPublicPage(u);
+      if (r.blocked) {
+        $("#wxPrev", body).innerHTML = `<span class="note">Ese sitio bloquea la lectura automática (HTTP ${r.status}). Abre la página en tu navegador, selecciona el texto (Ctrl+A, Ctrl+C) y pégalo aquí abajo.</span>`;
+        return;
+      }
+      if (!r.ok || !r.text) {
+        $("#wxPrev", body).innerHTML = `<span class="note">${esc(r.error || "No pude leer esa URL. Copia y pega el texto abajo.")}</span>`;
+        return;
+      }
+      $("#wxRaw", body).value = r.text;
+      if (r.title && !$("#wxTitle", body).value.trim()) $("#wxTitle", body).value = r.title;
+      analyze();
+    } catch (e) {
+      $("#wxPrev", body).innerHTML = `<span class="note">Error al leer la URL. Copia y pega el texto manualmente abajo.</span>`;
+    }
+  };
+
+  $("#wxSave", body).onclick = () => {
+    if (!lastParsed) return;
+    const titulo = ($("#wxTitle", body).value.trim() || lastParsed.titulo || "Canción importada").slice(0, 60);
+    const artista = ($("#wxArtist", body).value.trim() || lastParsed.artista || "").slice(0, 50);
+    let firstSeqId = null;
+
+    if (lastParsed.secciones.length) {
+      data.canciones = data.canciones || [];
+      let song = data.canciones.find(s => s.titulo.toLowerCase() === titulo.toLowerCase());
+      if (!song) {
+        song = {
+          id: "w" + Date.now().toString(36),
+          titulo,
+          artista: artista || "Importada",
+          nivel: 2,
+          bpmMeta: lastParsed.bpm,
+          capo: lastParsed.capo || 0,
+          rasgueo: "pop",
+          cat: "otras",
+          estado: "practicando",
+          notas: "Importada desde página / texto",
+        };
+        data.canciones.unshift(song);
+      }
+      data.secuencias = data.secuencias || [];
+      const baseBpm = Math.max(50, Math.min(110, Math.round((lastParsed.bpm || 90) * .75)));
+      const fullAcordes = [];
+      lastParsed.secciones.forEach((sec, idx) => {
+        const parsed = parseChords(sec.acordes.join(" ")).acordes;
+        if (!parsed.length) return;
+        const id = `w${Date.now().toString(36)}-${idx}`;
+        if (!firstSeqId) firstSeqId = id;
+        data.secuencias.push({
+          id,
+          nombre: `${titulo} · ${sec.nombre}`,
+          cancion: song.id,
+          acordes: parsed,
+          bpm: baseBpm,
+          capo: lastParsed.capo || 0,
+          auto: true,
+          hist: [],
+          fallos: {},
+        });
+        parsed[0] = { ...parsed[0], sec: secLabel(sec.nombre) };
+        fullAcordes.push(...parsed);
+      });
+      if (lastParsed.secciones.length >= 2 && fullAcordes.length >= 2) {
+        const fid = `wf${Date.now().toString(36)}`;
+        data.secuencias.push({
+          id: fid,
+          nombre: `${titulo} · canción completa`,
+          cancion: song.id,
+          acordes: fullAcordes,
+          bpm: baseBpm,
+          capo: lastParsed.capo || 0,
+          auto: true,
+          hist: [],
+          fallos: {},
+        });
+        firstSeqId = firstSeqId || fid;
+      }
+      if (firstSeqId) data.ajustes.secId = firstSeqId;
+    }
+
+    let savedTab = false;
+    if (lastParsed.tab && $("#wxKeepTab", body).checked) {
+      const tb = Object.assign({}, lastParsed.tab, {
+        id: "t" + Date.now().toString(36),
+        titulo,
+        artista,
+        creado: Date.now(),
+      });
+      attachTextTabBacking(tb);
+      tabs.unshift(tb);
+      if (saveTabs()) {
+        data.ajustes.tabId = tb.id;
+        savedTab = true;
+      } else {
+        tabs.shift();
+      }
+    }
+
+    save();
+    closeSheet();
+    if (firstSeqId) {
+      render();
+      toast(`Guardada "${titulo}" (${lastParsed.secciones.length} ${lastParsed.secciones.length === 1 ? "sección" : "secciones"})${savedTab ? " + Tab con banda" : ""}`);
+    } else if (savedTab) {
+      window.dispatchEvent(new CustomEvent("riff:go", { detail: { view: "practicar", opts: { tab: "tabs", tabId: data.ajustes.tabId } } }));
+      toast(`Tab guardada: "${titulo}"`);
+    }
+  };
 }

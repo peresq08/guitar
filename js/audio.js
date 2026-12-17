@@ -1,18 +1,138 @@
-// Motor de audio: clic, guitarra sintetizada (Karplus-Strong), batería, bajo y micrófono.
-let ac = null, master = null, noiseBuf = null;
+// Motor de audio de estudio: samples reales FluidR3_GM + buses compartidos + reverb estéreo de sala
+// + síntesis física mejorada como respaldo inmediato o seleccionable, batería, bajo, teclado y micrófono.
+import { preloadStudio, playSample, studioState, isReady } from "./soundfont.js";
+
+let ac = null, master = null, noiseBuf = null, metalOscReady = false;
+let engineMode = (() => { try { return localStorage.getItem("riff-audio-engine") || "studio"; } catch (e) { return "studio"; } })();
+let buses = null;
+
+function createRoomIR(a, seconds = .65, decay = 3.2) {
+  const sr = a.sampleRate, len = Math.floor(sr * seconds);
+  const ir = a.createBuffer(2, len, sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = ir.getChannelData(ch);
+    let lp = 0;
+    for (let i = 0; i < len; i++) {
+      const env = Math.pow(1 - i / len, decay);
+      const early = i < sr * .035 && (i % Math.floor(sr * (.007 + ch * .003)) === 0) ? .6 : 0;
+      const w = (Math.random() * 2 - 1) * env * .42 + early * env;
+      lp = lp * .58 + w * .42;
+      d[i] = lp;
+    }
+  }
+  return ir;
+}
+
+function distortionCurve(amount = 4.2) {
+  const n = 512, c = new Float32Array(n), norm = Math.tanh(amount * 1.1) || 1;
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / n - 1;
+    // Saturación asimétrica tipo válvulas (genera armónicos pares cálidos)
+    c[i] = (x >= 0 ? Math.tanh(x * amount * 1.12) : Math.tanh(x * amount * .88) * .94) / norm;
+  }
+  return c;
+}
+
+function buildBuses(a) {
+  master = a.createDynamicsCompressor();
+  master.threshold.value = -11; master.knee.value = 12; master.ratio.value = 3.5; master.attack.value = .004; master.release.value = .18;
+  master.connect(a.destination);
+
+  const roomConv = a.createConvolver();
+  roomConv.buffer = createRoomIR(a);
+  const roomLp = a.createBiquadFilter(); roomLp.type = "lowpass"; roomLp.frequency.value = 3600;
+  const roomGain = a.createGain(); roomGain.gain.value = .24;
+  roomConv.connect(roomLp).connect(roomGain).connect(master);
+
+  const sendRoom = (node, amt) => {
+    node.connect(master);
+    const sg = a.createGain(); sg.gain.value = amt;
+    node.connect(sg).connect(roomConv);
+  };
+
+  // Bus Acústica: resonancias cálidas de caja de madera + aire suave
+  const busAcustica = a.createGain();
+  const acBody = a.createBiquadFilter(); acBody.type = "peaking"; acBody.frequency.value = 112; acBody.Q.value = 1.6; acBody.gain.value = 2.4;
+  const acWood = a.createBiquadFilter(); acWood.type = "peaking"; acWood.frequency.value = 235; acWood.Q.value = 1.4; acWood.gain.value = 1.5;
+  const acAir = a.createBiquadFilter(); acAir.type = "highshelf"; acAir.frequency.value = 4800; acAir.gain.value = -1.5;
+  busAcustica.connect(acBody).connect(acWood).connect(acAir);
+  sendRoom(acAir, .26);
+
+  // Bus Eléctrica Limpia: claridad y presencia sin exceso de graves
+  const busLimpia = a.createGain();
+  const clHp = a.createBiquadFilter(); clHp.type = "highpass"; clHp.frequency.value = 85;
+  const clPres = a.createBiquadFilter(); clPres.type = "peaking"; clPres.frequency.value = 2600; clPres.Q.value = 1; clPres.gain.value = 2;
+  busLimpia.connect(clHp).connect(clPres);
+  sendRoom(clPres, .28);
+
+  // Bus Eléctrica Crunch compartido: distorsión para DSP + gabinete 4x12 común (intermodulación real)
+  const busCrunchSample = a.createGain();
+  const crCabHp = a.createBiquadFilter(); crCabHp.type = "highpass"; crCabHp.frequency.value = 88;
+  const crCabMid = a.createBiquadFilter(); crCabMid.type = "peaking"; crCabMid.frequency.value = 1750; crCabMid.Q.value = 1.1; crCabMid.gain.value = 2.8;
+  const crCabLp = a.createBiquadFilter(); crCabLp.type = "lowpass"; crCabLp.frequency.value = 4800; crCabLp.Q.value = .9;
+  busCrunchSample.connect(crCabHp).connect(crCabMid).connect(crCabLp);
+  sendRoom(crCabLp, .18);
+
+  // Entrada previa con saturación de válvulas compartida para el modo DSP crunch
+  const busCrunchAmp = a.createGain();
+  const crDrive = a.createWaveShaper(); crDrive.curve = distortionCurve(5.2); crDrive.oversample = "2x";
+  const crTrim = a.createGain(); crTrim.gain.value = .58;
+  busCrunchAmp.connect(crDrive).connect(crTrim).connect(busCrunchSample);
+
+  // Bus Bajo eléctrico: peso en graves y definición en medios-graves
+  const busBajo = a.createGain();
+  const bsLow = a.createBiquadFilter(); bsLow.type = "peaking"; bsLow.frequency.value = 95; bsLow.Q.value = 1.1; bsLow.gain.value = 3;
+  const bsLp = a.createBiquadFilter(); bsLp.type = "lowpass"; bsLp.frequency.value = 2600;
+  busBajo.connect(bsLow).connect(bsLp).connect(master);
+
+  // Bus Teclado / Piano eléctrico: ligera separación estéreo
+  const busKeys = a.createGain();
+  const kyPan = a.createStereoPanner(); kyPan.pan.value = .22;
+  busKeys.connect(kyPan);
+  sendRoom(kyPan, .32);
+
+  // Bus Batería: pegada y ambiente de cuarto
+  const busDrums = a.createGain();
+  sendRoom(busDrums, .19);
+
+  return {
+    acustica: busAcustica,
+    limpia: busLimpia,
+    crunchSample: busCrunchSample,
+    crunchAmp: busCrunchAmp,
+    bajo: busBajo,
+    keys: busKeys,
+    drums: busDrums,
+  };
+}
 
 export function ctx() {
   if (!ac) {
     try {
       ac = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" });
-      master = ac.createDynamicsCompressor(); master.threshold.value = -10; master.ratio.value = 4;
-      master.connect(ac.destination);
+      buses = buildBuses(ac);
+      if (engineMode === "studio") preloadStudio(ac);
     } catch (e) { return null; }
   }
   if (ac.state === "suspended") ac.resume();
   return ac;
 }
 export const now = () => (ac ? ac.currentTime : 0);
+
+export function ensureStudioLoaded(onStatus) {
+  const a = ctx();
+  return a ? preloadStudio(a, onStatus) : Promise.resolve(studioState());
+}
+export function setAudioEngine(mode) {
+  engineMode = mode === "synth" ? "synth" : "studio";
+  try { localStorage.setItem("riff-audio-engine", engineMode); } catch (e) {}
+  if (engineMode === "studio" && ac) preloadStudio(ac);
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("riff:audio-state", { detail: audioStatus() }));
+}
+export const getAudioEngine = () => engineMode;
+export function audioStatus() {
+  return { mode: engineMode, ...studioState() };
+}
 
 export function beep(freq = 880, dur = .06, when = 0, vol = .35, type = "square") {
   const a = ctx(); if (!a) return; const t = when || a.currentTime;
@@ -25,150 +145,233 @@ export function click(accent, when, vol = 1) {
 }
 export function chime() { const t = now(); beep(660, .16, t + .01, .3, "triangle"); beep(990, .3, t + .18, .3, "triangle"); }
 
-/* ---- Guitarra sintetizada ---- */
+/* ---- Guitarra: samples reales FluidR3_GM + Karplus-Strong con retardo fraccional ---- */
 const ksCache = new Map();
-const distCache = new Map();
 const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
-function distortionCurve(amount = 6) {
-  if (distCache.has(amount)) return distCache.get(amount);
-  const n = 256, c = new Float32Array(n), norm = Math.tanh(amount) || 1;
-  for (let i = 0; i < n; i++) { const x = (i * 2) / n - 1; c[i] = Math.tanh(x * amount) / norm; }
-  distCache.set(amount, c);
-  return c;
-}
-function makeToneChain(a, tone, pm, harm, out) {
-  let head = out, tail = out;
-  const link = node => { tail.connect(node); tail = node; };
-  if (harm) {
-    const hp = a.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 650;
-    head = hp; tail = hp;
-  } else if (tone === "crunch" || tone === "limpia") {
-    const hp = a.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 90;
-    head = hp; tail = hp;
-  } else {
-    const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = pm ? 780 : 3800;
-    return { head: lp, tail: lp };
-  }
-  if (tone === "crunch") {
-    const ws = a.createWaveShaper(); ws.curve = distortionCurve(5.5); ws.oversample = "2x";
-    const gain = a.createGain(); gain.gain.value = .62;
-    link(ws); link(gain);
-  }
-  const lp = a.createBiquadFilter(); lp.type = "lowpass";
-  lp.frequency.value = pm ? (tone === "crunch" ? 1100 : 850) : tone === "crunch" ? 2500 : tone === "limpia" ? 5200 : 3800;
-  link(lp);
-  return { head, tail };
-}
-function ksBuffer(midi) {
-  if (ksCache.has(midi)) return ksCache.get(midi);
-  const a = ctx(), sr = a.sampleRate, len = Math.floor(sr * 2.6), buf = a.createBuffer(1, len, sr), y = buf.getChannelData(0);
-  const N = Math.max(2, Math.round(sr / mtof(midi)));
+let rrCounter = 0;
+
+function ksBuffer(midi, variant = 0) {
+  const key = `${midi}:${variant}`;
+  if (ksCache.has(key)) return ksCache.get(key);
+  const a = ctx(), sr = a.sampleRate, len = Math.floor(sr * 2.7), buf = a.createBuffer(1, len, sr), y = buf.getChannelData(0);
+  const exactN = sr / mtof(midi);
+  const N = Math.max(2, Math.floor(exactN));
+  const frac = exactN - N;
+  const combOff = Math.max(1, Math.round(N * (.18 + variant * .05)));
   let prev = 0;
-  for (let i = 0; i < N; i++) { const w = Math.random() * 2 - 1; prev = prev * .55 + w * .45; y[i] = prev; }
-  const decay = midi < 50 ? .9975 : midi < 60 ? .9965 : .995;
-  for (let i = N; i < len; i++) y[i] = decay * .5 * (y[i - N] + y[i - N - 1 < 0 ? 0 : i - N - 1]);
-  let peak = 0; for (let i = 0; i < N * 4; i++) peak = Math.max(peak, Math.abs(y[i]));
-  if (peak > 0) for (let i = 0; i < len; i++) y[i] /= peak;
-  ksCache.set(midi, buf); return buf;
-}
-export function pluck(midi, when, vol = .35, dur = 2.4, opts = {}) {
-  const a = ctx(); if (!a) return; const t = when || a.currentTime;
-  const { tone = "acustica", pm = false, bend = 0, slideTo = null, harm = false } = opts || {};
-  const d = pm ? Math.min(dur, .22) : dur;
-  const s = a.createBufferSource(); s.buffer = ksBuffer(midi);
-  if (bend > 0) {
-    s.playbackRate.setValueAtTime(1, t + Math.min(.03, d * .15));
-    s.playbackRate.linearRampToValueAtTime(Math.pow(2, bend / 12), t + Math.min(d * .55, .25));
-  } else if (slideTo != null && slideTo !== midi) {
-    s.playbackRate.setValueAtTime(1, t + Math.min(.04, d * .2));
-    s.playbackRate.linearRampToValueAtTime(Math.pow(2, (slideTo - midi) / 12), t + Math.min(d * .65, .22));
+  for (let i = 0; i < N + 2; i++) {
+    const w = Math.random() * 2 - 1;
+    prev = prev * (.48 + variant * .06) + w * (.52 - variant * .06);
+    y[i] = prev;
   }
-  const g = a.createGain();
-  if (pm) { g.gain.setValueAtTime(vol * .95, t); g.gain.setTargetAtTime(0, t + .04, .035); }
-  else { g.gain.setValueAtTime(vol, t); g.gain.setTargetAtTime(0, t + d * .8, .08); }
-  const chain = makeToneChain(a, tone, pm, harm, g);
-  s.connect(chain.head);
-  if (chain.tail !== g) chain.tail.connect(g);
-  g.connect(master); s.start(t); s.stop(t + d + .4);
-}
-export const TUNING = [40, 45, 50, 55, 59, 64];
-export function strum(frets, when, { down = true, gap = .028, vol = .3, dur = 2.4, shift = 0, tone = "acustica" } = {}) {
-  const a = ctx(); if (!a) return; const t = when || a.currentTime;
-  const notes = [...frets].map((c, i) => c === "x" ? null : TUNING[i] + parseInt(c, 10) + shift).filter(n => n !== null);
-  (down ? notes : notes.slice().reverse()).forEach((m, k) => pluck(m, t + k * gap, vol, dur, { tone }));
+  // Filtro comb ligero que simula la posición de la púa entre puente y mástil
+  for (let i = N + 1; i >= combOff; i--) y[i] -= y[i - combOff] * .45;
+
+  const decay = midi < 48 ? .998 : midi < 60 ? .9968 : .9954;
+  for (let i = N + 2; i < len; i++) {
+    const a0 = y[i - N], a1 = y[i - N - 1];
+    const interp = a0 + (a1 - a0) * frac;
+    const lp = .5 * (interp + y[i - N]);
+    y[i] = decay * lp;
+  }
+  let peak = 0; for (let i = 0; i < Math.min(len, N * 5); i++) peak = Math.max(peak, Math.abs(y[i]));
+  if (peak > 0) for (let i = 0; i < len; i++) y[i] /= peak;
+  ksCache.set(key, buf);
+  return buf;
 }
 
-/* ---- Batería y bajo ---- */
+export function pluck(midi, when, vol = .35, dur = 2.4, opts = {}) {
+  const a = ctx(); if (!a || !buses) return;
+  const t = Math.max(a.currentTime, when || a.currentTime);
+  const { tone = "acustica", pm = false, bend = 0, slideTo = null, harm = false, vib = false, pan = 0 } = opts || {};
+
+  // 1. Motor de Estudio: usa muestras reales multi-zona de FluidR3_GM a través de los buses con reverb y gabinete
+  if (engineMode === "studio") {
+    const sfKey = pm && isReady("muted") ? "muted" : (tone === "crunch" ? "crunch" : tone === "limpia" ? "limpia" : "acustica");
+    const dest = tone === "crunch" ? buses.crunchSample : tone === "limpia" ? buses.limpia : buses.acustica;
+    const boost = tone === "crunch" ? 1.05 : tone === "limpia" ? 1.15 : 1.25;
+    if (playSample(a, sfKey, midi, t, dur, vol, dest, { bend, slideTo, vib, pm, harm, pan, gainBoost: boost })) return;
+  }
+
+  // 2. Respaldo DSP mejorado: Karplus-Strong fraccional + LFO vibrato + bus compartido
+  const d = pm ? Math.min(dur, .22) : dur;
+  const variant = (rrCounter++) % 2;
+  const s = a.createBufferSource();
+  s.buffer = ksBuffer(midi, variant);
+
+  if (bend > 0) {
+    s.playbackRate.setValueAtTime(1, t + Math.min(.03, d * .15));
+    s.playbackRate.exponentialRampToValueAtTime(Math.pow(2, bend / 12), t + Math.min(d * .55, .26));
+  } else if (slideTo != null && slideTo !== midi) {
+    s.playbackRate.setValueAtTime(1, t + Math.min(.04, d * .2));
+    s.playbackRate.exponentialRampToValueAtTime(Math.pow(2, (slideTo - midi) / 12), t + Math.min(d * .65, .22));
+  }
+  if (vib && d > .25) {
+    const lfo = a.createOscillator(), lg = a.createGain();
+    lfo.frequency.value = 5.4; lg.gain.value = 20;
+    lfo.connect(lg).connect(s.detune);
+    lfo.start(t); lfo.stop(t + d + .3);
+  }
+
+  const g = a.createGain();
+  if (pm) { g.gain.setValueAtTime(vol * .95, t); g.gain.setTargetAtTime(.0001, t + .04, .035); }
+  else { g.gain.setValueAtTime(vol, t); g.gain.setTargetAtTime(.0001, t + d * .82, .085); }
+
+  const dest = tone === "crunch" ? buses.crunchAmp : tone === "limpia" ? buses.limpia : buses.acustica;
+  let last = g;
+  if (pan) { const pn = a.createStereoPanner(); pn.pan.value = pan; g.connect(pn); last = pn; }
+  last.connect(dest);
+
+  if (harm) {
+    const hp = a.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 650;
+    s.connect(hp).connect(g);
+  } else if (pm) {
+    const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = tone === "crunch" ? 1150 : 850;
+    s.connect(lp).connect(g);
+  } else {
+    s.connect(g);
+  }
+  s.start(t); s.stop(t + d + .4);
+}
+
+export const TUNING = [40, 45, 50, 55, 59, 64];
+export function strum(frets, when, { down = true, gap = .028, vol = .3, dur = 2.4, shift = 0, tone = "acustica", pan = 0 } = {}) {
+  const a = ctx(); if (!a) return; const t = Math.max(a.currentTime, when || a.currentTime);
+  const notes = [...frets].map((c, i) => c === "x" ? null : TUNING[i] + parseInt(c, 10) + shift).filter(n => n !== null);
+  const g = gap * (.9 + Math.random() * .2);
+  (down ? notes : notes.slice().reverse()).forEach((m, k) => {
+    const dv = vol * (.94 + Math.random() * .12);
+    pluck(m, t + k * g, dv, dur, { tone, pan });
+  });
+}
+
+/* ---- Batería acústica real + síntesis mejorada ---- */
 function noise() {
   if (noiseBuf) return noiseBuf;
   const a = ctx(), len = a.sampleRate; noiseBuf = a.createBuffer(1, len, a.sampleRate);
   const d = noiseBuf.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1; return noiseBuf;
 }
+const humanTime = (a, t, jitter = .003) => Math.max(a.currentTime, (t || a.currentTime) + (Math.random() * 2 - 1) * jitter);
+const humanVol = v => v * (.94 + Math.random() * .12);
+
 export function kick(t, vol = 1) {
-  const a = ctx(), o = a.createOscillator(), g = a.createGain();
-  o.frequency.setValueAtTime(130, t); o.frequency.exponentialRampToValueAtTime(42, t + .12);
-  g.gain.setValueAtTime(.9 * vol, t); g.gain.exponentialRampToValueAtTime(.001, t + .38);
-  o.connect(g).connect(master); o.start(t); o.stop(t + .4);
+  const a = ctx(); if (!a || !buses) return;
+  const w = humanTime(a, t, .002), v = humanVol(vol);
+  if (engineMode === "studio" && playSample(a, "kick", 36, w, 1, v, buses.drums, { gainBoost: .95 })) return;
+  // Sub golpe + transiente corto de mazo
+  const o = a.createOscillator(), g = a.createGain();
+  o.frequency.setValueAtTime(145, w); o.frequency.exponentialRampToValueAtTime(42, w + .11);
+  g.gain.setValueAtTime(.92 * v, w); g.gain.exponentialRampToValueAtTime(.001, w + .38);
+  o.connect(g).connect(buses.drums); o.start(w); o.stop(w + .4);
+  const b = a.createOscillator(), bg = a.createGain();
+  b.type = "triangle"; b.frequency.setValueAtTime(2800, w); b.frequency.exponentialRampToValueAtTime(180, w + .018);
+  bg.gain.setValueAtTime(.22 * v, w); bg.gain.exponentialRampToValueAtTime(.001, w + .022);
+  b.connect(bg).connect(buses.drums); b.start(w); b.stop(w + .03);
 }
 export function snare(t, vol = 1) {
-  const a = ctx(), s = a.createBufferSource(); s.buffer = noise();
-  const f = a.createBiquadFilter(); f.type = "highpass"; f.frequency.value = 1400;
-  const g = a.createGain(); g.gain.setValueAtTime(.45 * vol, t); g.gain.exponentialRampToValueAtTime(.001, t + .2);
-  s.connect(f).connect(g).connect(master); s.start(t); s.stop(t + .22);
-  const o = a.createOscillator(), og = a.createGain(); o.frequency.value = 190;
-  og.gain.setValueAtTime(.3 * vol, t); og.gain.exponentialRampToValueAtTime(.001, t + .09);
-  o.connect(og).connect(master); o.start(t); o.stop(t + .1);
+  const a = ctx(); if (!a || !buses) return;
+  const w = humanTime(a, t, .003), v = humanVol(vol);
+  if (engineMode === "studio" && playSample(a, "snare", 38, w, 1, v, buses.drums, { gainBoost: .9 })) return;
+  const s = a.createBufferSource(); s.buffer = noise();
+  const f = a.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 2600; f.Q.value = .65;
+  const g = a.createGain(); g.gain.setValueAtTime(.52 * v, w); g.gain.exponentialRampToValueAtTime(.001, w + .21);
+  s.connect(f).connect(g).connect(buses.drums); s.start(w, Math.random() * .2); s.stop(w + .23);
+  const o = a.createOscillator(), og = a.createGain();
+  o.frequency.setValueAtTime(235, w); o.frequency.exponentialRampToValueAtTime(160, w + .08);
+  og.gain.setValueAtTime(.34 * v, w); og.gain.exponentialRampToValueAtTime(.001, w + .11);
+  o.connect(og).connect(buses.drums); o.start(w); o.stop(w + .12);
+}
+function playMetallicSynth(a, w, dur, vol, hpFreq, pan) {
+  const s = a.createBufferSource(); s.buffer = noise();
+  const hp = a.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = hpFreq;
+  const ng = a.createGain(); ng.gain.setValueAtTime(.14 * vol, w); ng.gain.exponentialRampToValueAtTime(.001, w + dur);
+  const pn = a.createStereoPanner(); pn.pan.value = pan;
+  pn.connect(buses.drums);
+  s.connect(hp).connect(ng).connect(pn); s.start(w, Math.random() * .4); s.stop(w + dur + .02);
+  // 4 parciales cuadrados inarmónicos (sonido metálico real en lugar de solo siseo)
+  const ratios = [263, 400, 421, 587];
+  const mg = a.createGain(); mg.gain.setValueAtTime(.035 * vol, w); mg.gain.exponentialRampToValueAtTime(.0005, w + dur * .85);
+  const mhp = a.createBiquadFilter(); mhp.type = "highpass"; mhp.frequency.value = 5200;
+  mhp.connect(mg).connect(pn);
+  ratios.forEach(fq => {
+    const o = a.createOscillator(); o.type = "square"; o.frequency.value = fq * 2.1;
+    o.connect(mhp); o.start(w); o.stop(w + dur + .02);
+  });
 }
 export function hat(t, vol = 1, open = false) {
-  const a = ctx(), s = a.createBufferSource(); s.buffer = noise();
-  const f = a.createBiquadFilter(); f.type = "highpass"; f.frequency.value = 7500;
-  const g = a.createGain(), d = open ? .22 : .045; g.gain.setValueAtTime(.16 * vol, t); g.gain.exponentialRampToValueAtTime(.001, t + d);
-  s.connect(f).connect(g).connect(master); s.start(t, Math.random() * .5); s.stop(t + d + .02);
+  const a = ctx(); if (!a || !buses) return;
+  const w = humanTime(a, t, .003), v = humanVol(vol);
+  const key = open ? "hatOpen" : "hat", midi = open ? 46 : 42;
+  if (engineMode === "studio" && playSample(a, key, midi, w, open ? .5 : .2, v, buses.drums, { pan: .22, gainBoost: .8 })) return;
+  playMetallicSynth(a, w, open ? .26 : .055, v, 7200, .22);
 }
 export function crash(t, vol = 1) {
-  const a = ctx(); if (!a) return;
-  const s = a.createBufferSource(); s.buffer = noise();
-  const bp = a.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 5200; bp.Q.value = .45;
-  const hp = a.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 3200;
-  const g = a.createGain(); g.gain.setValueAtTime(.28 * vol, t); g.gain.exponentialRampToValueAtTime(.001, t + .85);
-  s.connect(bp).connect(hp).connect(g).connect(master); s.start(t, Math.random() * .2); s.stop(t + .9);
+  const a = ctx(); if (!a || !buses) return;
+  const w = humanTime(a, t, .003), v = humanVol(vol);
+  if (engineMode === "studio" && playSample(a, "crash", 49, w, 1.6, v, buses.drums, { pan: -.26, gainBoost: .75 })) return;
+  playMetallicSynth(a, w, .95, v * 1.15, 3600, -.26);
 }
 export function tom(freq = 140, t = 0, vol = 1) {
-  const a = ctx(); if (!a) return; const w = t || a.currentTime;
-  const o = a.createOscillator(), g = a.createGain();
+  const a = ctx(); if (!a || !buses) return;
+  const w = humanTime(a, t, .003), v = humanVol(vol);
+  const key = freq <= 120 ? "tomLow" : freq <= 165 ? "tomMid" : "tomHigh";
+  const midi = key === "tomLow" ? 41 : key === "tomMid" ? 45 : 48;
+  const pan = key === "tomLow" ? .28 : key === "tomMid" ? 0 : -.28;
+  if (engineMode === "studio" && playSample(a, key, midi, w, .6, v, buses.drums, { pan, gainBoost: .85 })) return;
+  const o = a.createOscillator(), g = a.createGain(), pn = a.createStereoPanner();
   o.frequency.setValueAtTime(freq, w); o.frequency.exponentialRampToValueAtTime(freq * .46, w + .16);
-  g.gain.setValueAtTime(.65 * vol, w); g.gain.exponentialRampToValueAtTime(.001, w + .24);
-  o.connect(g).connect(master); o.start(w); o.stop(w + .26);
+  g.gain.setValueAtTime(.65 * v, w); g.gain.exponentialRampToValueAtTime(.001, w + .25);
+  pn.pan.value = pan;
+  o.connect(g).connect(pn).connect(buses.drums); o.start(w); o.stop(w + .27);
 }
 export function bass(midi, t, dur, vol = 1) {
-  const a = ctx(), o = a.createOscillator(), f = a.createBiquadFilter(), g = a.createGain();
-  o.type = "sawtooth"; o.frequency.value = mtof(midi);
-  f.type = "lowpass"; f.frequency.setValueAtTime(950, t); f.frequency.exponentialRampToValueAtTime(260, t + dur); f.Q.value = 2;
-  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.34 * vol, t + .008); g.gain.setTargetAtTime(0, t + dur * .85, .03);
-  o.connect(f).connect(g).connect(master); o.start(t); o.stop(t + dur + .2);
+  const a = ctx(); if (!a || !buses) return;
+  const w = Math.max(a.currentTime, t || a.currentTime);
+  if (engineMode === "studio" && playSample(a, "bajo", midi, w, dur, vol, buses.bajo, { gainBoost: .92 })) return;
+  // Respaldo físico: sub-seno limpio + armónico de cuerda con filtro dinámico
+  const f0 = mtof(midi);
+  const sub = a.createOscillator(), sg = a.createGain();
+  sub.type = "sine"; sub.frequency.value = f0;
+  sg.gain.setValueAtTime(.001, w); sg.gain.linearRampToValueAtTime(.28 * vol, w + .01); sg.gain.setTargetAtTime(.0001, w + dur * .85, .04);
+  sub.connect(sg).connect(buses.bajo); sub.start(w); sub.stop(w + dur + .2);
+
+  const o = a.createOscillator(), f = a.createBiquadFilter(), g = a.createGain();
+  o.type = "sawtooth"; o.frequency.value = f0;
+  f.type = "lowpass"; f.frequency.setValueAtTime(820, w); f.frequency.exponentialRampToValueAtTime(210, w + Math.min(dur, .45)); f.Q.value = 1.6;
+  g.gain.setValueAtTime(.001, w); g.gain.linearRampToValueAtTime(.22 * vol, w + .007); g.gain.setTargetAtTime(.0001, w + dur * .82, .035);
+  o.connect(f).connect(g).connect(buses.bajo); o.start(w); o.stop(w + dur + .2);
 }
-// Teclado / pad cálido con ligero chorus ochentero para sostener la armonía de la banda
+// Teclado / piano eléctrico (Rhodes FluidR3_GM en modo estudio; FM suave tipo Rhodes como respaldo)
 export function pad(midis, t, dur = 1.6, vol = 1) {
-  const a = ctx(); if (!a || !midis?.length) return; const w = t || a.currentTime;
-  const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 1350; lp.Q.value = .7;
+  const a = ctx(); if (!a || !buses || !midis?.length) return;
+  const w = Math.max(a.currentTime, t || a.currentTime);
+  const notes = midis.slice(0, 4).map(m => m < 48 ? m + 12 : m > 76 ? m - 12 : m);
+  if (engineMode === "studio" && isReady("keys")) {
+    const each = (.34 * vol) / Math.sqrt(notes.length);
+    let ok = true;
+    notes.forEach((m, i) => { if (!playSample(a, "keys", m, w + i * .008, dur, each, buses.keys)) ok = false; });
+    if (ok) return;
+  }
+  const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 2100; lp.Q.value = .6;
   const g = a.createGain();
-  const perNote = .09 * vol / Math.sqrt(midis.length);
+  const perNote = .095 * vol / Math.sqrt(notes.length);
   g.gain.setValueAtTime(.0001, w);
-  g.gain.linearRampToValueAtTime(perNote * midis.length, w + Math.min(.09, dur * .25));
-  g.gain.setTargetAtTime(.0001, w + dur * .82, .09);
-  lp.connect(g).connect(master);
-  for (const m of midis.slice(0, 4)) {
-    const f0 = mtof(m < 48 ? m + 12 : m > 76 ? m - 12 : m);
-    for (const det of [-5, 5]) {
-      const o = a.createOscillator();
-      o.type = det < 0 ? "triangle" : "sawtooth";
-      o.frequency.value = f0; o.detune.value = det;
-      const ng = a.createGain(); ng.gain.value = det < 0 ? .65 : .35;
-      o.connect(ng).connect(lp);
-      o.start(w); o.stop(w + dur + .35);
-    }
+  g.gain.linearRampToValueAtTime(perNote * notes.length, w + .012);
+  g.gain.setTargetAtTime(.0001, w + dur * .84, .1);
+  lp.connect(g).connect(buses.keys);
+  for (const m of notes) {
+    const f0 = mtof(m);
+    const car = a.createOscillator(), mod = a.createOscillator(), mg = a.createGain();
+    car.type = "sine"; car.frequency.value = f0;
+    mod.type = "sine"; mod.frequency.value = f0 * 2;
+    mg.gain.setValueAtTime(f0 * 1.4, w); mg.gain.exponentialRampToValueAtTime(1, w + .28);
+    mod.connect(mg).connect(car.frequency);
+    car.connect(lp);
+    car.start(w); mod.start(w);
+    car.stop(w + dur + .35); mod.stop(w + dur + .35);
   }
 }
+
 function normBass(m) {
   let b = m || 40;
   while (b > 43) b -= 12;
@@ -282,7 +485,7 @@ export function playBandSlot(style, rootMidi, stepInBar, spb, when, slotDur, vol
       if (is8th) hat(when, .42 * vol, beat === 3 && sub > 0);
     }
     if (bassOn && is8th) {
-      const note = beat === 3 && sub > 0 ? walk : (beat === 2 && sub === 0 && style === "rock8" ? b : b);
+      const note = beat === 3 && sub > 0 ? walk : b;
       bass(note, when, slotDur * (spb === 2 ? .92 : 1.7), (sub === 0 ? .7 : .54) * vol);
     }
     return;
@@ -311,18 +514,15 @@ export async function keepAwake(on) {
 }
 
 /* ---- Micrófono ---- */
-// El umbral de "hay sonido" se adapta solo: baja de inmediato en cuanto hay un momento de silencio
-// (así se corrige si al activar el micrófono la guitarra estaba sonando) y sube despacio si el cuarto se vuelve más ruidoso.
 const NOISE_CAP = .003, GATE_MIN = .0003;
-// echo: cancelación de eco del navegador; resta del micrófono lo que suena por las bocinas (clic, sonido guía)
 export const mic = { an: null, src: null, stream: null, tb: null, fb: null, noise: .0005, sens: 2.5, error: "", echo: true };
 export const SENS = { alta: 1.8, media: 2.5, baja: 4 };
 export function setSensitivity(k) { mic.sens = SENS[k] || SENS.media; }
 export function gate() { return Math.max(mic.noise * mic.sens, GATE_MIN); }
 function track(rms) {
-  if (rms < 1e-6) return;                              // búfer vacío al arrancar
-  if (rms < mic.noise) mic.noise = rms;                // silencio: baja de inmediato
-  else if (rms < mic.noise * 4) mic.noise *= 1.003;    // ruido de fondo que crece: sube despacio
+  if (rms < 1e-6) return;
+  if (rms < mic.noise) mic.noise = rms;
+  else if (rms < mic.noise * 4) mic.noise *= 1.003;
   mic.noise = Math.min(mic.noise, NOISE_CAP);
 }
 export async function measureNoise(ms = 1000) {
@@ -331,7 +531,6 @@ export async function measureNoise(ms = 1000) {
   const v = rs.filter(x => x > 1e-6).sort((x, y) => x - y);
   mic.noise = Math.min(NOISE_CAP, v.length ? v[Math.floor(v.length * .2)] : .0005);
 }
-// Nivel en una escala de 0 a 1 (de −70 a −10 dBFS) para dibujar el medidor
 export const meterPos = rms => Math.max(0, Math.min(1, (20 * Math.log10(Math.max(rms, 1e-7)) + 70) / 60));
 export async function micOn() {
   if (mic.an) return true;
@@ -343,7 +542,7 @@ export async function micOn() {
     const src = a.createMediaStreamSource(st); const an = a.createAnalyser(); an.fftSize = 8192; an.smoothingTimeConstant = .35;
     src.connect(an); mic.an = an; mic.src = src; mic.tb = new Float32Array(an.fftSize); mic.fb = new Float32Array(an.frequencyBinCount);
   } catch (e) { mic.error = "Sin permiso para el micrófono. Actívalo en la configuración del navegador para esta página."; return false; }
-  await new Promise(r => setTimeout(r, 250));   // deja que el búfer se llene
+  await new Promise(r => setTimeout(r, 250));
   await measureNoise(1000);
   return true;
 }
@@ -353,8 +552,6 @@ function rawLevel() {
 }
 export function level() { const r = rawLevel(); track(r); return r; }
 export const norm = v => { let s = 0; for (const x of v) s += x * x; s = Math.sqrt(s) || 1; return Array.from(v, x => x / s); };
-// Similitud entre dos cromas comprimiendo la intensidad (raíz cuadrada): así las notas graves muy fuertes
-// no dominan y se distinguen mejor acordes que comparten notas, como C, Em y G.
 export const cosSim = (a, b) => {
   let s = 0, na = 0, nb = 0;
   for (let i = 0; i < 12; i++) { const x = Math.sqrt(Math.abs(a[i])), y = Math.sqrt(Math.abs(b[i])); s += x * y; na += x * x; nb += y * y; }
@@ -370,8 +567,6 @@ export function chroma() {
   }
   return { rms, chroma: norm(ch), on: rms > gate() };
 }
-// Detección de tono (NSDF / McLeod) para el afinador y las tabs (minF/maxF en Hz: 65–1000 para el afinador;
-// las tabs usan hasta ~1400 Hz para notas agudas de solos y desde 38 Hz para bajo)
 export function pitch({ minF = 65, maxF = 1000 } = {}) {
   const rms = level(); if (rms < gate()) return { rms, f: 0, clarity: 0 };
   const sr = ac.sampleRate, b = mic.tb, N = Math.min(b.length, 3072), off = b.length - N;
@@ -409,9 +604,6 @@ export function chuck(t, vol = .4) {
   og.gain.setValueAtTime(vol * .5, t); og.gain.exponentialRampToValueAtTime(.001, t + .05);
   o.connect(og).connect(master); o.start(t); o.stop(t + .06);
 }
-// Detecta el ataque de cada golpe con la energía de alta frecuencia (la diferencia entre muestras),
-// comparada con el mínimo de los últimos ~25 ms y la mediana de los últimos ~90 ms.
-// Llama cb(tiempo en el reloj de audio). Probado con rasgueos simulados de pop, funk, galope y reggae.
 let onsetProc = null;
 export function startOnsets(cb) {
   const a = ctx(); if (!a || !mic.src) return false;
@@ -446,15 +638,12 @@ export function stopOnsets() {
   onsetProc.proc.onaudioprocess = null; onsetProc = null;
 }
 
-/* ---- Eco: que el micrófono no confunda el sonido de la app con tu guitarra ---- */
 export async function micRestart() {
   stopOnsets();
   try { mic.stream?.getTracks().forEach(t => t.stop()); mic.src?.disconnect(); } catch (e) {}
   mic.an = null; mic.src = null; mic.stream = null;
   return micOn();
 }
-// Toca un rasgueo de prueba por las bocinas y mide cuánto llega al micrófono.
-// Devuelve la fracción de cuadros en que el micrófono "oyó" la prueba (0 = nada, 1 = todo).
 export async function echoTest(frets = "320003") {
   const a = ctx(); if (!a || !mic.an) return null;
   const base = []; for (let i = 0; i < 10; i++) { base.push(level()); await new Promise(r => setTimeout(r, 50)); }

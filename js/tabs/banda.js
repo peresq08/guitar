@@ -41,7 +41,7 @@ export const TAB_BAND_SPECS = {
   "riff-summer-69": ["rock8", "pad", "D | A"],
   "riff-la-bamba": ["latin", "acustica", "C:2 F:3 G:3 | G:4 F:2 C:2"],
   "riff-johnny-b-goode": ["shuffle", "crunch", "Bb | Bb"],
-  "riff-sweet-child": ["rock8", "crunch", "D | D | Cadd9 | Cadd9"],
+  "riff-sweet-child": ["rock8", "crunch", "D | D | Cadd9 | Cadd9 | G | G | D | D"],
 
   // Acústicas, arpegios y fingerpicking
   "riff-nothing-else": ["arpegio", "pad", "Em | Em | Em:4 B7:2 | Em:4 C:2"],
@@ -255,10 +255,34 @@ export function buildTabBacking(tab) {
 
   barBounds.forEach(([s0, s1], k) => {
     const L = s1 - s0;
-    const nBeats = Math.max(1, Math.round(L / Q));
+    const is68 = C[k].n === 6 && C[k].d === 8;
     const isPhraseStart = k === 0 || !!C[k].sec;
-    const isPhraseEnd = k === barBounds.length - 1 || (k % 2 === 1 && L >= Q * 4) || !!C[k + 1]?.sec;
+    const isPhraseEnd = k === barBounds.length - 1 || (k % 2 === 1 && L >= Q * 3) || !!C[k + 1]?.sec;
 
+    if (is68) {
+      const E = Q / 2;
+      const nEighths = Math.max(3, Math.round(L / E));
+      for (let e = 0; e < nEighths; e++) {
+        const et = s0 + e * E;
+        if (et >= s1) break;
+        const e6 = e % 6;
+        const d0 = [42];
+        if (isPhraseStart && e === 0 && style !== "balada" && style !== "arpegio") d0.push(49);
+        if (e6 === 0) d0.push(36);
+        else if (e6 === 3) d0.push(38);
+        addDrum(et, d0, E);
+        if (isDrumsOnly) continue;
+        const [cur, nxt] = segAt(et);
+        if (!cur) continue;
+        const root = cur.root, fifth = root + 7 <= 45 ? root + 7 : root - 5;
+        const walk = walkNote(root, nxt?.root, fifth);
+        if (e6 === 0) addBass(et, E * 2.7, root);
+        else if (e6 === 3) addBass(et, E * 2.2, e >= nEighths - 3 ? walk : fifth);
+      }
+      return;
+    }
+
+    const nBeats = Math.max(1, Math.round(L / Q));
     for (let b = 0; b < nBeats; b++) {
       const bt = s0 + b * Q;
       if (bt >= s1) break;

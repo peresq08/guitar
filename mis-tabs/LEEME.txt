@@ -1,0 +1,5 @@
+Carpeta de tabs locales de Riff
+===============================
+Coloca aquí tus archivos de Guitar Pro (.gp, .gp3, .gp4, .gp5, .gpx),
+MusicXML (.musicxml, .xml) o tabs de texto (.txt).
+Riff los detecta y los reproduce con banda completa automáticamente.
